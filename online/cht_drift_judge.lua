@@ -4387,8 +4387,8 @@ help.topics = {
     text = 'Ha egy figyelmeztetés nálatok nem hiba (pl. egyenes vonal 2 ponttal), nyomd meg a „Rendben, így jó” gombot: a pályatervbe mentődik, és amíg a vonal nem változik, nem szól. A panel elrejthető (Mindig / Csak ha HIBA van / Elrejtve), a felső sorban akkor is látszik a szám.',
     keywords = 'teendők jóváhagyás elrejtés eltüntetés rendben' },
   { title = 'Versenyzők fül: minden pilóta pontja külön', tab = 'drivers',
-    text = 'Bíróknak és a közvetítőnek. Pilótánként a futások és pontok (legjobb, második legjobb, futások száma, nullások), rangsorban: legjobb futás, aztán a második legjobb, aztán a legjobb Line / Angle / Stílus (C13). Forrás: „pilóta gépe” = a pilóta saját programja küldte (ez a hivatalos), „ez a gép” = ezen a gépen számolva (saját vezetés vagy a kamerával követett autó). A ▸ gomb kinyitja a pilóta futásait, ott bírói levonás is beírható. „Követés”: a kamera arra az autóra vált. „Másolás táblázatként”: a rangsor a vágólapra (Excel, Google Táblázat, Discord).',
-    keywords = 'versenyzők pilóták rangsor bíró pontok külön kvalifikáció tabella' },
+    text = 'Bíróknak és a közvetítőnek. Pilótánként a futások és pontok (legjobb, második legjobb, futások száma, nullások), rangsorban: legjobb futás, aztán a második legjobb, aztán a legjobb Line / Angle / Stílus (C13). Forrás: „pilóta gépe” = a pilóta saját programja küldte (ez a hivatalos), „ez a gép” = ezen a gépen számolva (saját vezetés vagy a kamerával követett autó). A ▸ gomb kinyitja a pilóta futásait, ott bírói levonás is beírható. „Követés”: a kamera arra az autóra vált. „Másolás táblázatként”: a rangsor a vágólapra (Excel, Google Táblázat, Discord). Ez a lista csak a mostani munkamenet futásait ismeri; fölötte a TOP 5 a közös adattáblázatból jön (pilótánként a legjobb futás, a pilóta saját gépéről, nullás nélkül), ezért a szerver újraindítása után is megvan – időszak: Összes / 30 nap / 7 nap / Ma, „Másolás” Discordra.',
+    keywords = 'versenyzők pilóták rangsor bíró pontok külön kvalifikáció tabella top top5 legjobbak ranglista leaderboard' },
   { title = 'Néző mód (spectator): a követett autó pontozása', tab = 'settings', query = 'figyelt',
     text = 'Alapból (Figyelt autó: Automatikus) a program azt az autót pontozza és mutatja a HUD-on, amelyiket a kamera követ: vezetés közben a sajátodat, nézőként vagy bíróként azt, akit követsz (a HUD tetején: „Néző mód – név”). A követett autó eredménye ezen a gépen tájékoztató, és nem megy el a pilóta nevében: a hivatalos pontot a pilóta saját programja küldi. A Versenyzők fülön a „Követés” gombbal válthatsz autót. A 0.4.2 óta a másik gépen vezetett autó szögét a program az autó pozícióiból számolja (a hálózatról jövő sebesség kb. 12°-kal nagyobb szöget mutatott), így a pont a pilóta gépének pontjával egyezik.',
     keywords = 'néző spectator követés kamera hud bíró közvetítő' },
@@ -10354,6 +10354,120 @@ end
 return todo
 end
 
+__modules['src/top'] = function(...)
+-- CHT Drift Judge – TOP 5 (0.4.2, D40: „egy TOP5 lista, ami megmaradna szerver restart után is”).
+--
+-- The Versenyzők tab only knows the runs of this session (what the pilots' programs sent since this PC
+-- joined), so a server restart empties it. This list comes from the shared data sheet instead
+-- (tools/gsheet_collector.gs, ?action=top): every pilot's best run on this track's layout, as the pilot's
+-- own PC measured it (not a spectator's), zero runs left out, only runs driven on a server. A judge's
+-- deduction is not in it (that stays on the judges' PCs).
+
+local storage = require('src/storage')
+
+local T = {}
+
+T.clockFn = os.clock
+T.refreshEvery = 60          -- s: while the Versenyzők tab is open
+T.n = 5
+T.days = 0                   -- 0 = all, 1 = today, 7 / 30 = the last days
+T.periods = { { 0, 'Összes' }, { 30, '30 nap' }, { 7, '7 nap' }, { 1, 'Ma' } }
+
+T.state = 'idle'             -- 'idle' | 'loading' | 'ok' | 'error' | 'off'
+T.list = nil                 -- { { name, final, line, angle, style, time, car, runs, version }, … }
+T.error = nil
+T.drivers, T.runs, T.updated = 0, 0, nil
+T.key = nil                  -- what the list is for: track|layout|days
+T.at = -1e9                  -- when it was asked last (clock)
+
+local app = nil
+function T.init(a) app = a end
+
+local function target()
+  local up = app and app.upload
+  local ok, t = pcall(function() return up and up.target and up.target() end)
+  return ok and type(t) == 'string' and t or ''
+end
+
+function T.available() return target():find('^https://') ~= nil end
+
+local function enc(v)
+  return (tostring(v):gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end))
+end
+
+-- The track as the data sheet's Futások lap has it (the runs carry ac.getTrackFullID('/')).
+function T.track()
+  local ok, id = pcall(ac.getTrackFullID, '/')
+  return ok and id and tostring(id) or ''
+end
+
+function T.url(track, layout, days, n)
+  return target() .. '?action=top&track=' .. enc(track) .. '&layout=' .. enc(layout or '') .. '&days=' .. tostring(days or 0)
+    .. '&n=' .. tostring(n or T.n)
+end
+
+-- Asks the list for the layout (nil / '' = every layout of the track). Again only after refreshEvery,
+-- unless force (the „Frissítés” button) or the layout / period changed.
+function T.fetch(layout, force)
+  if not T.available() then T.state = 'off'; return false end
+  local track = T.track()
+  if track == '' then T.state = 'off'; return false end
+  local key = track .. '|' .. tostring(layout or '') .. '|' .. tostring(T.days)
+  local now = T.clockFn()
+  if T.state == 'loading' and T.key == key then return false end
+  if not force and T.key == key and now - T.at < T.refreshEvery then return false end
+  if T.key ~= key then T.list = nil end
+  T.key, T.at, T.state = key, now, 'loading'
+  storage.fetchJSON(T.url(track, layout, T.days, T.n), function(err, data)
+    if T.key ~= key then return end -- an older question (the layout / period changed since)
+    if err or type(data) ~= 'table' or data.ok ~= true or type(data.top) ~= 'table' then
+      T.state = 'error'
+      T.error = tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz')
+      return
+    end
+    local list = {}
+    for _, e in ipairs(data.top) do
+      if type(e) == 'table' and e.name then
+        list[#list + 1] = {
+          name = tostring(e.name), final = tonumber(e.final) or 0, line = tonumber(e.line) or 0, angle = tonumber(e.angle) or 0,
+          style = tonumber(e.style) or 0, time = tostring(e.time or ''), car = tostring(e.car or ''), runs = tonumber(e.runs) or 0,
+          version = tostring(e.version or ''), layout = tostring(e.layout or ''),
+        }
+      end
+    end
+    T.list, T.state, T.error = list, 'ok', nil
+    T.drivers, T.runs, T.updated = tonumber(data.drivers) or #list, tonumber(data.runs) or 0, data.updated
+  end)
+  return true
+end
+
+function T.setDays(d)
+  if d ~= T.days then T.days = d; T.at = -1e9 end
+end
+
+function T.periodName(d)
+  for _, p in ipairs(T.periods) do if p[1] == d then return p[2] end end
+  return tostring(d)
+end
+
+-- „1. Név – 91.4 (Line 58.5 / Angle 15.5 / Stílus 17.4) – 2026.11.26. 18:26 – autó”, one per line.
+function T.text(layout)
+  local out = { string.format('TOP %d – %s%s (%s)', T.n, T.track(), (layout and layout ~= '') and (' / ' .. layout) or '', T.periodName(T.days)) }
+  for i, e in ipairs(T.list or {}) do
+    out[#out + 1] = string.format('%d. %s – %.1f (Line %.1f / Angle %.1f / Stílus %.1f) – %s%s', i, e.name, e.final, e.line, e.angle,
+      e.style, e.time, e.car ~= '' and (' – ' .. e.car) or '')
+  end
+  return table.concat(out, '\n')
+end
+
+function T._reset()
+  T.state, T.list, T.error, T.key, T.at, T.days = 'idle', nil, nil, nil, -1e9, 0
+  T.drivers, T.runs, T.updated = 0, 0, nil
+end
+
+return T
+end
+
 __modules['src/ui_broadcast'] = function(...)
 -- CHT Drift Judge – broadcaster HUD (B03, B04, 0.4.0): a full-screen overlay for the stream (Streamlabs,
 -- designed for 1920×1080, scaled to the screen).
@@ -11240,6 +11354,7 @@ local callable = require('src/fn').callable
 local U = require('src/ui_common')
 local platform = require('src/platform')
 local Runs = require('src/ui_runs')
+local Top = require('src/top')
 
 local D = {}
 
@@ -11247,6 +11362,7 @@ local allLayouts = false
 local onlyConnected = false
 local filter = ''
 local openDriver = {}
+local topOpen = true
 
 local function num(v) return tonumber(v) or 0 end
 
@@ -11464,6 +11580,63 @@ local function driverRuns(app, d)
   end
 end
 
+-- TOP 5 (0.4.2, D40): from the shared data sheet, so it is there after a server restart too ------------
+local function topPanel(app, list)
+  local layoutName = (not allLayouts) and app.layout and app.layout.name or ''
+  if topOpen then Top.fetch(layoutName) end
+  local title = string.format('%s TOP %d – %s##drvTop', topOpen and '▾' or '▸', Top.n, layoutName ~= '' and layoutName or 'minden pályaterv')
+  if U.button(title, 0, false, 'A pálya legjobb pilótái a közös adattáblázatból: a szerver újraindítása után is megvan. Kattintás: kinyit / becsuk.') then
+    topOpen = not topOpen
+  end
+  if not topOpen then return end
+  for _, pr in ipairs(Top.periods) do
+    ui.sameLine(0, 6)
+    if U.button((Top.days == pr[1] and '● ' or '') .. pr[2] .. '##drvTopP' .. pr[1], 0, false,
+      pr[1] == 0 and 'Az összes eddigi futásból.' or (pr[1] == 1 and 'Csak a mai futásokból.' or string.format('Az utolsó %d nap futásaiból.', pr[1]))) then
+      Top.setDays(pr[1])
+    end
+  end
+  ui.sameLine(0, 12)
+  if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
+  ui.sameLine(0, 6)
+  if U.button('Másolás##drvTopC', 0, not (Top.list and #Top.list > 0), 'A TOP lista a vágólapra kerül (Discordra, Facebookra).') then
+    if callable(ac.setClipboardText) then pcall(ac.setClipboardText, Top.text(layoutName)) end
+    if app.status then app.status('A TOP lista a vágólapon.', U.col.green) end
+  end
+  U.text('Pilótánként a legjobb futás a közös adattáblázatból – a pilóta saját gépének eredménye, szerveren, nullás és bírói levonás nélkül. A szerver újraindítása után is megmarad.', 12, U.col.dim)
+  local connected = {}
+  for _, d in ipairs(list or {}) do if d.connected then connected[d.name] = true end end
+  if Top.list and #Top.list > 0 then
+    for i, e in ipairs(Top.list) do
+      ui.offsetCursorX(8)
+      U.text(string.format('%d.', i), 14, i == 1 and U.col.orange or U.col.text, true)
+      ui.sameLine(40)
+      ui.text(e.name)
+      if connected[e.name] then ui.sameLine(); ui.textColored('●', U.col.green); U.tip('Most fent van a szerveren.') end
+      ui.sameLine(250)
+      ui.textColored(string.format('%.1f', e.final), U.col.green)
+      ui.sameLine(310)
+      U.text(string.format('Line %.1f · Angle %.1f · Stílus %.1f', e.line, e.angle, e.style), 12, U.col.dim)
+      ui.sameLine(530)
+      U.text(e.time .. (e.car ~= '' and ('  ·  ' .. e.car) or ''), 12, U.col.dim)
+      if ui.itemHovered() then
+        ui.setTooltip(string.format('%d futás ebben az időszakban%s%s', e.runs, e.version ~= '' and (' · program ' .. e.version) or '',
+          (layoutName == '' and e.layout ~= '') and (' · ' .. e.layout) or ''))
+      end
+    end
+    U.text(string.format('%d pilóta, %d értékelhető futás (%s)%s', Top.drivers or 0, Top.runs or 0, Top.periodName(Top.days),
+      Top.state == 'loading' and ' · frissítés…' or ''), 11, U.col.dim)
+  elseif Top.state == 'loading' or Top.state == 'idle' then
+    U.text('Betöltés…', 12, U.col.dim)
+  elseif Top.state == 'error' then
+    U.text('Nem sikerült lekérni: ' .. tostring(Top.error), 12, U.col.orange)
+  elseif Top.state == 'off' then
+    U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim)
+  else
+    U.text('Még nincs értékelhető futás ' .. (Top.days == 0 and 'ezen a pályán.' or 'ebben az időszakban.'), 12, U.col.dim)
+  end
+end
+
 function D.drawTab(app)
   if not platform.canSeeScores() then
     U.wrapped('A pontokat ezen a szerveren csak a bírók és a közvetítő látják.', 13, U.col.dim)
@@ -11483,6 +11656,8 @@ function D.drawTab(app)
   if app.roles and app.roles.canAssign() then
     U.wrapped('Szerveradminként itt jelölheted ki a bírókat és a közvetítő gépet (Pilóta / Bíró / Közvetítő): a program a Steam ID-t magától kezeli, és a választás minden CHT szerveren, a későbbi belépéseknél is megmarad. Szerepek: ' .. app.roles.stateText() .. '.', 12, U.col.dim)
   end
+  ui.separator()
+  topPanel(app, list)
   local judged = app.watchedCar
   local live = app.judge and app.judge.state ~= 'idle'
   ui.separator()
@@ -14556,6 +14731,7 @@ local Drivers = require('src/ui_drivers')
 local roles = require('src/roles')
 local upload = require('src/upload')
 local event = require('src/event')
+local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 
@@ -14993,6 +15169,7 @@ app.roles = roles
 netsync.onRolePing = roles.onPing
 event.autoNext = app.settings.ui.eventAutoNext ~= false
 event.init(app)
+top.init(app)
 if rawget(_G, '__STUB') then _G.__CHT_APP = app end -- offline smoke tests only
 
 -- Shared layouts (everyone gets the same ones) -------------------------------------------------------

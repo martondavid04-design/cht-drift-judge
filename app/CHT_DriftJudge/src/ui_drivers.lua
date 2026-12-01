@@ -12,6 +12,7 @@ local callable = require('src/fn').callable
 local U = require('src/ui_common')
 local platform = require('src/platform')
 local Runs = require('src/ui_runs')
+local Top = require('src/top')
 
 local D = {}
 
@@ -19,6 +20,7 @@ local allLayouts = false
 local onlyConnected = false
 local filter = ''
 local openDriver = {}
+local topOpen = true
 
 local function num(v) return tonumber(v) or 0 end
 
@@ -236,6 +238,63 @@ local function driverRuns(app, d)
   end
 end
 
+-- TOP 5 (0.4.2, D40): from the shared data sheet, so it is there after a server restart too ------------
+local function topPanel(app, list)
+  local layoutName = (not allLayouts) and app.layout and app.layout.name or ''
+  if topOpen then Top.fetch(layoutName) end
+  local title = string.format('%s TOP %d – %s##drvTop', topOpen and '▾' or '▸', Top.n, layoutName ~= '' and layoutName or 'minden pályaterv')
+  if U.button(title, 0, false, 'A pálya legjobb pilótái a közös adattáblázatból: a szerver újraindítása után is megvan. Kattintás: kinyit / becsuk.') then
+    topOpen = not topOpen
+  end
+  if not topOpen then return end
+  for _, pr in ipairs(Top.periods) do
+    ui.sameLine(0, 6)
+    if U.button((Top.days == pr[1] and '● ' or '') .. pr[2] .. '##drvTopP' .. pr[1], 0, false,
+      pr[1] == 0 and 'Az összes eddigi futásból.' or (pr[1] == 1 and 'Csak a mai futásokból.' or string.format('Az utolsó %d nap futásaiból.', pr[1]))) then
+      Top.setDays(pr[1])
+    end
+  end
+  ui.sameLine(0, 12)
+  if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
+  ui.sameLine(0, 6)
+  if U.button('Másolás##drvTopC', 0, not (Top.list and #Top.list > 0), 'A TOP lista a vágólapra kerül (Discordra, Facebookra).') then
+    if callable(ac.setClipboardText) then pcall(ac.setClipboardText, Top.text(layoutName)) end
+    if app.status then app.status('A TOP lista a vágólapon.', U.col.green) end
+  end
+  U.text('Pilótánként a legjobb futás a közös adattáblázatból – a pilóta saját gépének eredménye, szerveren, nullás és bírói levonás nélkül. A szerver újraindítása után is megmarad.', 12, U.col.dim)
+  local connected = {}
+  for _, d in ipairs(list or {}) do if d.connected then connected[d.name] = true end end
+  if Top.list and #Top.list > 0 then
+    for i, e in ipairs(Top.list) do
+      ui.offsetCursorX(8)
+      U.text(string.format('%d.', i), 14, i == 1 and U.col.orange or U.col.text, true)
+      ui.sameLine(40)
+      ui.text(e.name)
+      if connected[e.name] then ui.sameLine(); ui.textColored('●', U.col.green); U.tip('Most fent van a szerveren.') end
+      ui.sameLine(250)
+      ui.textColored(string.format('%.1f', e.final), U.col.green)
+      ui.sameLine(310)
+      U.text(string.format('Line %.1f · Angle %.1f · Stílus %.1f', e.line, e.angle, e.style), 12, U.col.dim)
+      ui.sameLine(530)
+      U.text(e.time .. (e.car ~= '' and ('  ·  ' .. e.car) or ''), 12, U.col.dim)
+      if ui.itemHovered() then
+        ui.setTooltip(string.format('%d futás ebben az időszakban%s%s', e.runs, e.version ~= '' and (' · program ' .. e.version) or '',
+          (layoutName == '' and e.layout ~= '') and (' · ' .. e.layout) or ''))
+      end
+    end
+    U.text(string.format('%d pilóta, %d értékelhető futás (%s)%s', Top.drivers or 0, Top.runs or 0, Top.periodName(Top.days),
+      Top.state == 'loading' and ' · frissítés…' or ''), 11, U.col.dim)
+  elseif Top.state == 'loading' or Top.state == 'idle' then
+    U.text('Betöltés…', 12, U.col.dim)
+  elseif Top.state == 'error' then
+    U.text('Nem sikerült lekérni: ' .. tostring(Top.error), 12, U.col.orange)
+  elseif Top.state == 'off' then
+    U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim)
+  else
+    U.text('Még nincs értékelhető futás ' .. (Top.days == 0 and 'ezen a pályán.' or 'ebben az időszakban.'), 12, U.col.dim)
+  end
+end
+
 function D.drawTab(app)
   if not platform.canSeeScores() then
     U.wrapped('A pontokat ezen a szerveren csak a bírók és a közvetítő látják.', 13, U.col.dim)
@@ -255,6 +314,8 @@ function D.drawTab(app)
   if app.roles and app.roles.canAssign() then
     U.wrapped('Szerveradminként itt jelölheted ki a bírókat és a közvetítő gépet (Pilóta / Bíró / Közvetítő): a program a Steam ID-t magától kezeli, és a választás minden CHT szerveren, a későbbi belépéseknél is megmarad. Szerepek: ' .. app.roles.stateText() .. '.', 12, U.col.dim)
   end
+  ui.separator()
+  topPanel(app, list)
   local judged = app.watchedCar
   local live = app.judge and app.judge.state ~= 'idle'
   ui.separator()

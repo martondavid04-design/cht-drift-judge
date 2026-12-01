@@ -88,6 +88,12 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   `look` / `side` vektorokra vetítve, az oldal előjele a hálózati értékből); a hálózati érték a
   felvételben `nvx` / `nvz`. Kikapcsolható: `telemetry.remoteFix = false`.
 
+- 0.4.2 – TOP 5 (D40): a Versenyzők fül tetején a pálya legjobbjai a közös adattáblázatból
+  (`src/top.lua`, `?action=top&track=<ac.getTrackFullID('/')>&layout=&days=0|1|7|30&n=5`): pilótánként a
+  legjobb futás a Futások lapról (Típus = futás, nem néző gépén bírált, nullás nélkül, `online` mód vagy
+  a telepített app szerveren), így a szerver újraindítása után is megvan. A script 5 percig
+  gyorsítótárazza, új futásnál törli; a program percenként kéri, amíg a fül nyitva van.
+
 ## Szerepek a szerveren (0.3.15)
 
 - Minden gép, amin az online script fut, elküldi a saját Steam ID-ját (`cht.driftjudge.hello.v1`);
@@ -126,7 +132,7 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
 - 0.4.2: a tandem mérés és a közvetítői HUD is a távoli autók javított szögével számol (lásd fent);
   a szerkesztőpontok feleakkorák (`ui.pointSize` 0,2–1,0, alap 0,6; `ui.pointSizeV2` egyszeri
   átállítás); minimális tempó gyorsgombok (55 / 60 km/h); javítás: „Élesítés visszavonása” utáni
-  hiba a Csata nézetben.
+  hiba a Csata nézetben; TOP 5 a Versenyzők fülön (lásd fent).
 
 ## Pályatervek
 
@@ -138,5 +144,6 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_042.py` – offline tesztek CSP-csonkkal
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_042.py` – offline tesztek CSP-csonkkal;
+  `node tests/gs_top.js` – az adattáblázat-script TOP listája
   (`pip install lupa`)

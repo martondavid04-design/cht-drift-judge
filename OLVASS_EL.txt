@@ -3,8 +3,9 @@ CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.4.2-ben (a néző / bíró gépén is a pilóta gépével egyező pont; kisebb szerkesztőpontok;
-     minimális tempó gyorsgombok; javítás: élesítés visszavonása), a 0.4.1-ben (ágrajz és nagy
+  0. Új a 0.4.2-ben (a néző / bíró gépén is a pilóta gépével egyező pont; TOP 5 lista, ami a szerver
+     újraindítása után is megmarad; kisebb szerkesztőpontok; minimális tempó gyorsgombok; javítás:
+     élesítés visszavonása), a 0.4.1-ben (ágrajz és nagy
      kvali-táblázat a közvetítésen, a versenyigazgató választja a közvetítői képet; a pilóták gépe is
      méri a tandemet), a 0.4.0-ban (2. fázis: Verseny fül – kvali-táblázat, Top 32 tábla, tandem csaták mérése,
      bírói szavazás és OMT; közvetítői HUD; gyorsítási / lassítási térkép), a 0.3.15-ben (a bírókat
@@ -22,7 +23,7 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T77)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T78)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
@@ -39,6 +40,14 @@ TARTALOM
     gépéhez, nincs hamis beforgás. Ez számít a néző módban (Versenyzők fül, Futások), a tandem
     mérésben (a bírók és a versenyigazgató gépén a szögkülönbség és a pontjavaslat) és a közvetítői
     HUD szögkijelzőjén is. A saját autónál nem változik semmi. Ezt kérjük tesztelni: T74.
+  • TOP 5 LISTA (D40: „egy TOP5 lista, ami megmaradna szerver restart után is”): a Versenyzők fül
+    tetején a pálya (pályaterv) 5 legjobb pilótája a közös adattáblázatból – pilótánként a legjobb
+    futás (pont, Line / Angle / Stílus, mikor, melyik autóval), ezért a szerver újraindítása után is
+    megvan, és azok futásai is benne vannak, akik már nincsenek fent. Időszak: Összes / 30 nap / 7 nap /
+    Ma; „Másolás” (Discordra); percenként magától frissül. Csak a pilóták saját gépének eredménye
+    számít (a néző gépén bírált nem), szerveren futott futás, nullás nélkül; a bírói levonás nincs
+    benne (az a bírók gépén marad). A „Minden pályaterv” bepipálásával a pálya összes pályaterve. A
+    pontokat itt is csak az látja, aki a Versenyzők fület (bírók, közvetítő, admin). T78.
   • KISEBB SZERKESZTŐPONTOK (D41: „a mostani 0,5 legyen a max”): a zónapontok és a szerkesztő
     egérjelölője feleakkora; a csúszka 0,2× – 1,0×, az 1,0× (a legnagyobb) a régi 0,5×, az alap 0,6×.
     A régi beállítás egyszer az új alapra áll (Beállítások → Megjelenés → „Zónapontok mérete”). T75.
@@ -1166,6 +1175,14 @@ T77 – Minimális tempó gyorsgomb (0.4.2, D25; 1 gép)
   futást (55 km/h alatt).
   Elvárt: a minimum 55 / 60 km/h, a teljes pont tempó 65 km/h (ha nem volt nagyobb); a lassú
   futásnál „Minimális tempó alatt” jelzés.
+
+T78 – TOP 5 a szerver újraindítása után (0.4.2, D40; bíró gépe)
+  Lépések: Versenyzők fül → fent „TOP 5 – Alap”; nézzétek meg az Összes / 30 nap / 7 nap / Ma
+  időszakot, és nyomjátok meg a „Másolás”-t. Menjen valaki egy jó futást, és 1 perc múlva (vagy
+  „Frissítés”) nézzétek újra. Ha lesz szerver-újraindítás, utána is nyissátok meg.
+  Elvárt: a lista a régebbi futásokból is megvan (újraindítás után is), a jó futás 1 percen belül
+  bekerül, a vágólapon „TOP 5 – … 1. név – pont (Line … / Angle … / Stílus …) …”. Írjátok meg, mi
+  hiányzik belőle (pl. több hely, autónként külön lista, a közvetítői HUD-on is).
 
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 

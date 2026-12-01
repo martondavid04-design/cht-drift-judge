@@ -31,6 +31,7 @@ local Drivers = require('src/ui_drivers')
 local roles = require('src/roles')
 local upload = require('src/upload')
 local event = require('src/event')
+local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 
@@ -468,6 +469,7 @@ app.roles = roles
 netsync.onRolePing = roles.onPing
 event.autoNext = app.settings.ui.eventAutoNext ~= false
 event.init(app)
+top.init(app)
 if rawget(_G, '__STUB') then _G.__CHT_APP = app end -- offline smoke tests only
 
 -- Shared layouts (everyone gets the same ones) -------------------------------------------------------

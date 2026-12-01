@@ -1,6 +1,7 @@
 """Smoke tests for 0.4.2: the remote cars' drift angle from their positions (D18: the spectator PC gave
 about 4 points more than the pilot's own PC), half-size editor points (D41: the old 0.5× is the new
-largest), the CHT minimum tempo quick buttons (D25), no error when the race director withdraws an armed run.
+largest), the CHT minimum tempo quick buttons (D25), no error when the race director withdraws an armed run,
+the TOP 5 list from the shared data sheet (D40: it is there after a server restart too).
 
 Run: python3 tests/smoke_042.py   (after python3 tools/build.py)
 """
@@ -13,7 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import runtime, load_app, errors  # noqa: E402
 import scenarios  # noqa: E402
 from smoke_038 import req, lua_list  # noqa: E402
-from smoke_040 import app_base, fake_clock, advance, receive_run, first  # noqa: E402
+from smoke_040 import app_base, fake_clock, advance, receive_run, first, NEW_URL  # noqa: E402
+from smoke_038 import online_base  # noqa: E402
+import subprocess  # noqa: E402
 
 FAILS = []
 OKS = []
@@ -318,6 +321,65 @@ def disarm_no_error():
     check(not errors(g), 'nincs hiba')
 
 
+# ---------------------------------------------------------------------------------------------------
+def top_list():
+    print('TOP 5 a közös adattáblázatból (D40):')
+    L, g, stub, app = app_base(cars=2)
+    Top = req(L, 'src/top')
+    Dr = req(L, 'src/ui_drivers')
+    track = 'trackwood_pro_reverse_2026'
+    base = NEW_URL + '?action=top&track=' + track
+    url0 = base + '&layout=Teszt&days=0&n=5'
+    resp = {'ok': True, 'drivers': 7, 'runs': 120, 'updated': '2026-12-01 12:00:00', 'top': [
+        {'name': 'Pilóta 1', 'final': 91.387, 'line': 58.453, 'angle': 15.545, 'style': 17.389, 'time': '2026.11.26. 18:26:53', 'car': 'CHT RX-8', 'runs': 76, 'version': '0.4.1'},
+        {'name': 'Valaki Más', 'final': 90.1, 'line': 59, 'angle': 14, 'style': 17.1, 'time': '2026.11.27. 18:00:00', 'car': '', 'runs': 12, 'version': '0.4.2'},
+    ]}
+    stub.webResponses[url0] = json.dumps(resp)
+    check(Top.url(track, 'Teszt', 0, 5) == url0, 'kérés: ?action=top&track=…&layout=Teszt&days=0&n=5')
+    n0 = len(lua_list(stub.webRequests))
+    Top.fetch('Teszt')
+    rows = lua_list(Top.list)
+    check(Top.state == 'ok' and len(rows) == 2 and rows[0].name == 'Pilóta 1' and abs(rows[0].final - 91.387) < 1e-9, 'a lista megjött (2 pilóta, az első Pilóta 1 – 91,4)')
+    check(Top.drivers == 7 and Top.runs == 120, 'összesítő: 7 pilóta, 120 futás')
+    Top.fetch('Teszt')
+    check(len(lua_list(stub.webRequests)) == n0 + 1, 'percenként egyszer kéri (közben nem kérdez újra)')
+    Top.fetch('Teszt', True)
+    check(len(lua_list(stub.webRequests)) == n0 + 2, '„Frissítés”: azonnal újra')
+    Top.setDays(7)
+    stub.webResponses[base + '&layout=Teszt&days=7&n=5'] = json.dumps({'ok': True, 'drivers': 0, 'runs': 0, 'top': []})
+    Top.fetch('Teszt')
+    check(Top.state == 'ok' and len(lua_list(Top.list)) == 0 and lua_list(stub.webRequests)[-1].endswith('days=7&n=5'), 'időszak: 7 nap → új kérés, üres lista')
+    Top.setDays(0)
+    stub.webResponses[base + '&layout=&days=0&n=5'] = json.dumps({'ok': False, 'error': 'valami'})
+    Top.fetch('')
+    check(Top.state == 'error' and 'valami' in str(Top.error), 'hibás válasz → „Nem sikerült lekérni: valami”')
+    Top.fetch('Teszt', True)
+    txt = Top.text('Teszt')
+    check(txt.startswith('TOP 5 – trackwood_pro_reverse_2026 / Teszt (Összes)') and '1. Pilóta 1 – 91.4 (Line 58.5 / Angle 15.5 / Stílus 17.4)' in txt,
+          'másolható szöveg: „1. Pilóta 1 – 91.4 (Line 58.5 / Angle 15.5 / Stílus 17.4) …”')
+    # the Versenyzők tab draws it (and copies it)
+    stub.uiPress['drvTopC'] = True
+    err = None
+    try:
+        Dr.drawTab(app)
+    except Exception as e:  # noqa: BLE001
+        err = str(e)
+    check(err is None, 'a Versenyzők fül a TOP 5-tel hiba nélkül rajzolódik' + ('' if err is None else ': ' + err[:160]))
+    check(str(stub.clipboard or '').startswith('TOP 5 –'), '„Másolás”: a TOP lista a vágólapon')
+    check(not errors(g), 'nincs hiba')
+    # the online script has it too (server copy)
+    ob = online_base()
+    T2 = req(ob[0], 'src/top')
+    check(T2 is not None and T2.url is not None and T2.track() == 'trackwood_pro_reverse_2026', 'a szerverről kapott programban is benne van (src/top)')
+    # the data sheet script's side (node)
+    try:
+        r = subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gs_top.js')], capture_output=True, text=True, timeout=60)
+        print('\n'.join('  ' + x for x in r.stdout.strip().splitlines()[-3:]))
+        check(r.returncode == 0, 'adattáblázat script (?action=top): node tests/gs_top.js – %s' % ('mind OK' if r.returncode == 0 else 'HIBA'))
+    except FileNotFoundError:
+        print('  (node nincs: a tests/gs_top.js kimarad)')
+
+
 if __name__ == '__main__':
     remote_velocity()
     spectator_run()
@@ -325,6 +387,7 @@ if __name__ == '__main__':
     point_sizes()
     tempo_presets()
     disarm_no_error()
+    top_list()
     print()
     print('%d OK, %d HIBA' % (len(OKS), len(FAILS)))
     sys.exit(1 if FAILS else 0)

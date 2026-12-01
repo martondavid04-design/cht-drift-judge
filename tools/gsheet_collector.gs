@@ -15,6 +15,8 @@
  *                     tandem futások, szavazatok); versenyenként egy Drive-fájl (felülírva) + egy sor a Versenyek lapon
  * Kulcs nélkül (ezt kéri le a program): ?action=layouts&track=<pálya kulcsa> · ?action=roles
  *   · ?action=events&track=<pálya kulcsa> (a pálya versenyei) · ?action=event&id=<verseny ID> (egy verseny)
+ *   · ?action=top&track=<pálya/layout>&layout=<pályaterv>&days=0|1|7|30&n=5 (0.4.2: a legjobb pilóták a
+ *     Futások lapról – a pilóták saját gépének eredménye, szerveren, nullás nélkül; szerver-újraindítás után is)
  *   (a szerepeknél a Steam ID helyett csak egy ujjlenyomat megy ki, lásd hashId_)
  * Olvasás (olvasó kulccsal): ?key=…&action=ping | stats | runs | debug | sessions | roles_full | telemetry&run=<futás ID>
  *
@@ -52,6 +54,8 @@ const SHEETS = {
 };
 const EVENT_MAX = 4 * 1024 * 1024;   // egy verseny legfeljebb ennyi karakter (JSON)
 const LAYOUT_MAX = 3 * 1024 * 1024;  // egy pályaterv legfeljebb ennyi karakter
+const TOP_CACHE = 300;               // a TOP lista ennyi másodpercig a gyorsítótárban (új futásnál törlődik)
+const TOP_DAYS = [0, 1, 7, 30];      // időszak: 0 = mind, 1 = ma, 7 / 30 = az utolsó napok
 
 function sheet_(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -183,7 +187,111 @@ function run_(m, file) {
     num_(s.oneWheel), num_(s.twoWheel), num_(s.corrections), num_(s.wallSaves), num_(s.overRot), num_(s.duration),
     num_(s.avgSpeed), num_(s.maxAngle), file ? file.kb : '', txt_(runId, 40), c.session, txt_(m.judgedBy, 80),
     file ? txt_(file.id, 80) : '', txt_(JSON.stringify(m.result || {}), JSON_CELL)]);
+  topInvalidate_(m.track, m.layout);
   return { ok: true, run: runId, file: file ? file.id : null };
+}
+
+// TOP lista (0.4.2, D40) ----------------------------------------------------------------------------
+// A Versenyzők fül csak az aktuális munkamenet futásait ismeri; ez a Futások lapról számol, így a
+// szerver újraindítása után is megvan. Pilótánként a legjobb futás (Pont, aztán Line / Angle / Stílus).
+// Csak a pilóta saját gépének eredménye (Típus = futás, nem a néző gépén bírált), nullás nélkül, és csak
+// szerveren futott (Mód = online, vagy a telepített app egy szerverre belépve). Bírói levonás nélkül.
+// the Futások lap a pályát ac.getTrackFullID('/') alakban tárolja (pl. rs_tor_poznanl/dmp2024)
+function runTrack_(v) { v = String(v || '').trim(); return /^[A-Za-z0-9_.\-\/ ]{1,160}$/.test(v) ? v : ''; }
+function topKey_(track, layout, days) {
+  const raw = 'top|' + track + '|' + layout + '|' + days;
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, raw, Utilities.Charset.UTF_8);
+  return 'top_' + Utilities.base64EncodeWebSafe(d);
+}
+function topInvalidate_(track, layout) {
+  try {
+    track = runTrack_(track);
+    if (!track) return;
+    const keys = [];
+    TOP_DAYS.forEach(function (d) {
+      keys.push(topKey_(track, '', d));
+      if (layout) keys.push(topKey_(track, String(layout).trim(), d));
+    });
+    CacheService.getScriptCache().removeAll(keys);
+  } catch (err) { /* a gyorsítótár nem fontos */ }
+}
+function clean_(v) { return String(v === undefined || v === null ? '' : v).replace(/^'/, ''); }
+function topCompute_(track, layout, days) {
+  const sh = sheet_('Futások');
+  const last = sh.getLastRow();
+  const res = { drivers: 0, runs: 0, top: [], updated: now_() };
+  if (last < 2) return res;
+  const a = sh.getRange(2, 1, last - 1, 14).getValues();   // Érkezett … Nullás
+  const b = sh.getRange(2, 26, last - 1, 2).getValues();   // Munkamenet, Bírálta
+  // the installed app counts only when that session was on a server (Belépések → Szerver)
+  let servers = null;
+  const onServer = function (session) {
+    if (servers === null) {
+      servers = {};
+      const ss = sheet_('Belépések');
+      const sl = ss.getLastRow();
+      if (sl >= 2) ss.getRange(2, 12, sl - 1, 3).getValues().forEach(function (r) { if (clean_(r[0])) servers[clean_(r[2])] = true; });
+    }
+    return servers[session] === true;
+  };
+  const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  const since = days > 1 ? Date.now() - days * 86400000 : 0;
+  const best = {};
+  const count = {};
+  let runs = 0;
+  for (let i = 0; i < a.length; i++) {
+    const r = a[i];
+    if (clean_(r[2]) !== 'futás' || clean_(b[i][1]) !== '') continue;
+    if (clean_(r[5]) !== track) continue;
+    if (layout && clean_(r[6]).trim() !== layout) continue;
+    const mode = clean_(r[8]);
+    if (mode !== 'online' && !(mode === 'app' && onServer(clean_(b[i][0])))) continue;
+    const at = r[0] instanceof Date ? r[0] : new Date(r[0]);
+    if (days === 1 && Utilities.formatDate(at, TZ, 'yyyy-MM-dd') !== today) continue;
+    if (since && !(at.getTime() >= since)) continue;
+    const name = clean_(r[3]).trim();
+    if (!name) continue;
+    count[name] = (count[name] || 0) + 1;
+    const fin = Number(r[9]);
+    if (clean_(r[13]) === 'igen' || !(fin > 0)) continue;
+    runs++;
+    const e = { name: name, final: fin, line: Number(r[10]) || 0, angle: Number(r[11]) || 0, style: Number(r[12]) || 0,
+      time: clean_(r[1]) || Utilities.formatDate(at, TZ, 'yyyy-MM-dd HH:mm:ss'), at: at.getTime(), car: clean_(r[4]),
+      layout: clean_(r[6]), version: clean_(r[7]) };
+    const o = best[name];
+    if (!o || e.final > o.final || (e.final === o.final && (e.line > o.line || (e.line === o.line && (e.angle > o.angle ||
+      (e.angle === o.angle && (e.style > o.style || (e.style === o.style && e.at < o.at)))))))) best[name] = e;
+  }
+  const list = Object.keys(best).map(function (k) { const e = best[k]; e.runs = count[k] || 0; return e; });
+  list.sort(function (x, y) {
+    if (x.final !== y.final) return y.final - x.final;
+    if (x.line !== y.line) return y.line - x.line;
+    if (x.angle !== y.angle) return y.angle - x.angle;
+    if (x.style !== y.style) return y.style - x.style;
+    return x.at - y.at;
+  });
+  res.drivers = list.length;
+  res.runs = runs;
+  res.top = list.slice(0, 20).map(function (e) { delete e.at; return e; });
+  return res;
+}
+function top_(p) {
+  const track = runTrack_(p.track);
+  if (!track) return { ok: false, error: 'track' };
+  const layout = String(p.layout || '').trim().slice(0, 80);
+  const days = TOP_DAYS.indexOf(Number(p.days)) >= 0 ? Number(p.days) : 0;
+  const n = Math.max(1, Math.min(20, Number(p.n) || 5));
+  const cache = CacheService.getScriptCache();
+  const key = topKey_(track, layout, days);
+  let res = null;
+  const hit = cache.get(key);
+  if (hit) { try { res = JSON.parse(hit); } catch (err) { res = null; } }
+  if (!res) {
+    res = topCompute_(track, layout, days);
+    try { cache.put(key, JSON.stringify(res), TOP_CACHE); } catch (err) { /* túl nagy: nem baj */ }
+  }
+  return { ok: true, track: track, layout: layout, days: days, drivers: res.drivers, runs: res.runs, updated: res.updated,
+    top: res.top.slice(0, n) };
 }
 
 function debug_(m) {
@@ -424,6 +532,10 @@ function doGet(e) {
       const ev = eventLoad_(p.id);
       return out_(ev ? { ok: true, event: ev } : { ok: false, error: 'nincs ilyen verseny' });
     } catch (err) { return out_({ ok: false, error: String(err) }); }
+  }
+  if (p.action === 'top') {
+    try { return out_(top_(p)); }
+    catch (err) { return out_({ ok: false, error: String(err) }); }
   }
   if (!READ_KEY || READ_KEY === 'IDE_JON_AZ_OLVASO_KULCS' || p.key !== READ_KEY) return out_({ ok: false, error: 'key' });
   const limit = Math.max(1, Math.min(2000, Number(p.limit) || 50));
