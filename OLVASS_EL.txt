@@ -1,10 +1,12 @@
-CHT DRIFT JUDGE – 0.4.1 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés)
+CHT DRIFT JUDGE – 0.4.2 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés)
 CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.4.1-ben (ágrajz és nagy kvali-táblázat a közvetítésen, a versenyigazgató választja a
-     közvetítői képet; a pilóták gépe is méri a tandemet), a 0.4.0-ban (2. fázis: Verseny fül – kvali-táblázat, Top 32 tábla, tandem csaták mérése,
+  0. Új a 0.4.2-ben (a néző / bíró gépén is a pilóta gépével egyező pont; kisebb szerkesztőpontok;
+     minimális tempó gyorsgombok; javítás: élesítés visszavonása), a 0.4.1-ben (ágrajz és nagy
+     kvali-táblázat a közvetítésen, a versenyigazgató választja a közvetítői képet; a pilóták gépe is
+     méri a tandemet), a 0.4.0-ban (2. fázis: Verseny fül – kvali-táblázat, Top 32 tábla, tandem csaták mérése,
      bírói szavazás és OMT; közvetítői HUD; gyorsítási / lassítási térkép), a 0.3.15-ben (a bírókat
      az admin jelöli ki a játékban; új adattáblázat), a 0.3.14-ben
      (Versenyzők fül a bíróknak, néző mód, nagyobb szerkesztőpontok), a 0.3.13-ban
@@ -20,14 +22,37 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T73)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T77)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
 
 
-0. ÚJ A 0.4.1-BEN
------------------
+0. ÚJ A 0.4.2-BEN (a kérdések válaszai alapján)
+------------------------------------------------
+  • A NÉZŐ / BÍRÓ GÉPÉN IS UGYANANNYI PONT, MINT A PILÓTÁÉN (D18: „általában 4 pont különbség”).
+    Az ok megvan: egy másik gépen vezetett autó sebessége a hálózatról jön, és nem illik az autó
+    (simított) irányához – a 2026-11-30-i 21 futáson (pilóta gépe és néző gépe ugyanarra a futásra) a
+    driftszög a néző gépén átlagosan 12–13°-kal nagyobb lett, 95° fölötti hamis beforgásokkal (a 21-ből
+    7 futás lett ott nullás). A 0.4.2 a távoli autó szögét a saját pozícióiból számolja (az utolsó 0,1
+    másodperc mozgása az autó irányához képest): ugyanezen a 21 futáson 2–3°-on belül van a pilóta
+    gépéhez, nincs hamis beforgás. Ez számít a néző módban (Versenyzők fül, Futások), a tandem
+    mérésben (a bírók és a versenyigazgató gépén a szögkülönbség és a pontjavaslat) és a közvetítői
+    HUD szögkijelzőjén is. A saját autónál nem változik semmi. Ezt kérjük tesztelni: T74.
+  • KISEBB SZERKESZTŐPONTOK (D41: „a mostani 0,5 legyen a max”): a zónapontok és a szerkesztő
+    egérjelölője feleakkora; a csúszka 0,2× – 1,0×, az 1,0× (a legnagyobb) a régi 0,5×, az alap 0,6×.
+    A régi beállítás egyszer az új alapra áll (Beállítások → Megjelenés → „Zónapontok mérete”). T75.
+  • MINIMÁLIS TEMPÓ GYORSGOMBOK (D25: „55–60, de még változhat”): Pálya fül → tempó → „55 km/h” /
+    „60 km/h” egy kattintással (a teljes pont tempó +10 km/h, ha eddig nem volt nagyobb megadva);
+    továbbra is bármilyen érték beírható. T77.
+  • JAVÍTÁS: a versenyigazgató gépén az „Élesítés visszavonása” után hibaüzenet jöhetett az ablakban
+    („attempt to index field 'tracker'” – a hibanaplóban 4-szer szerepelt); most nem. T76.
+  • A felvételekben (futásfájlok) a távoli autónál a hálózati sebesség is megmarad (nvx / nvz),
+    hogy a jövőben is össze lehessen vetni.
+
+
+ÚJ A 0.4.1-BEN
+--------------
   • ÁGRAJZ A KÖZVETÍTÉSEN: a közvetítői HUD a teljes táblát is mutatja (Top 32 … Döntő és a győztes,
     a továbbjutók zölddel, a mostani csata kiemelve), és a kvalifikáció végeredményét nagyban
     (legfeljebb 32 sor, két oszlopban).
@@ -203,7 +228,7 @@ JAVÍTÁS A 0.3.13-BAN
     szerverről kapott mellett külön fut, és a saját (régi) verziószámát mutatja. A program most szól
     érte (üdvözlő üzenet, fő ablak, Beállítások). Teendő: kilépés után az
     assettocorsa\apps\lua\CHT_DriftJudge mappát nevezd át (pl. _CHT_DriftJudge-ra), vagy telepítsd
-    a legújabbat (GitHub: dist\CHT_DriftJudge_v0.4.1.zip). A 0.3.8-tól a telepített app szól a
+    a legújabbat (GitHub: dist\CHT_DriftJudge_v0.4.2.zip). A 0.3.8-tól a telepített app szól a
     szerverről kapottnak, és az ilyenkor csendben marad.
   • HA NINCS PÁLYATERV A SZERVEREN ehhez a pályához, a fő ablak tetején és a gombon is kiírja (zónák
     nélkül a program nem pontoz). A pályatervet a Pálya fül „Másolás” gombjával lehet elküldeni.
@@ -530,7 +555,7 @@ Content Manager ajánlott.
 
 A játékban a jobb oldali app-sávban két ablak jelenik meg:
   • CHT Drift Judge – a fő ablak (Élő, Eredmény, Futások, Pálya, Beállítások fülek).
-    A fejlécében látszik a verzió: v0.4.1 – ha nem ezt látod, a régi verzió fut.
+    A fejlécében látszik a verzió: v0.4.2 – ha nem ezt látod, a régi verzió fut.
   • CHT Drift HUD   – részletes kijelző: szög középről (bal / jobb), sebesség, fokozat,
     fordulatszám, kormányállás, gáz, fék, kézifék, kuplung, hajtás (van / nincs) és
     kerékkipörgés, zóna, hibák, utolsó pont. A HUD ablak fejlécében lévő fogaskerékkel
@@ -672,8 +697,8 @@ fejlécén látszik, kész-e. Ami hiányzik vagy hibás, az a Teendők panelen i
 4. TESZTELÉSI TERV – PONTOS LÉPÉSEK
 -----------------------------------
 ELŐKÉSZÜLETEK (minden tesztelőnél, egyszer):
-  1. Telepítsd a 0.4.1-et, és nézd meg, hogy a fő ablak fejlécében v0.4.1 látszik (a szerveren a
-     szerverről kapott változat fejlécében „v0.4.1 · online”).
+  1. Telepítsd a 0.4.2-t, és nézd meg, hogy a fő ablak fejlécében v0.4.2 látszik (a szerveren a
+     szerverről kapott változat fejlécében „v0.4.2 · online”).
   2. Beállítások fül → ha a fül neve „Beállítások (… mód.)”, nyomd meg a „Mind vissza
      alapra” gombot (és utána az „Igen, mind vissza alapra”-t). Így mindenki ugyanazzal a
      beállítással tesztel, és az eredmények összevethetők. Ha egy teszt kifejezetten
@@ -956,7 +981,7 @@ T50 – A program a szerverről (10 perc, a PrikezsiaGang szerveren)
   bejegyzés, próbáld ki.
   Elvárt: belépéskor az üzenet a gyorsbillentyűkkel, az első belépéskor a fő ablak magától
   megnyílik, a HUD látszik, zárt fő ablaknál a képernyő tetején a „CHT Drift Judge” gomb; a
-  fejlécben „v0.4.1 · online”; az ablakok
+  fejlécben „v0.4.2 · online”; az ablakok
   megnyílnak, mozgathatók; kilépés és újbóli belépés után ugyanott vannak.
   Írd fel: a CSP verziót; mit mutat az „Online változat és szerver” szekció minden sora (főleg a
   Steam ID és az „Üzenetek a szerveren” sor); hiba esetén a custom_shaders_patch.log-ot.
@@ -1116,6 +1141,31 @@ T73 – A pilóták gépe is mér (0.4.1, a T69 közben)
   Elvárt: „Mérés a pilóták saját gépén” – a chase és a lead gépének közelsége (és a lead gépén a
   térkép-ellenőrzés); a chase pontjavaslata mellett „(a chase gépének közelségével)”. Ha a két mérés
   nagyon eltér (pl. 1 m-nél többel az átlag), írjátok meg.
+
+T74 – Néző gépe = pilóta gépe (0.4.2, D18; 2 gép, 5 futás)
+  Lépések: az A gépen egy pilóta megy 5 futást (köztük 1-2 nagy szögűt); a B gépen (néző vagy bíró)
+  a kamera végig őt követi (F-billentyűk / autóváltás). Utána mindkét gépen Futások fül (a B gépen
+  a Versenyzők fül is).
+  Elvárt: ugyanarra a futásra a két gép pontja legfeljebb ~1 ponttal tér el (a 0.4.1-ben ~4 volt),
+  az Angle részpont is közel azonos, és a B gépen nincs „Beforgás” nullás, ha a pilóta gépén nem
+  volt. Ha valamelyik futásnál mégis nagyobb az eltérés, írjátok meg az időpontját (a felvételből
+  visszanézzük).
+
+T75 – Kisebb zónapontok (0.4.2, D41; 1 gép, 5 perc)
+  Lépések: Pálya fül → egy zóna pontjai; Beállítások → Megjelenés → „Zónapontok mérete”: próbáld
+  a 0,2×-t, a 0,6×-ot (alap) és az 1,0×-t (legnagyobb).
+  Elvárt: alapból kisebbek a pontok, mint a 0.4.1-ben; az 1,0× akkora, mint a 0.4.1 0,5×-e; a
+  pontok kattintással ugyanúgy mozgathatók / törölhetők. Írjátok meg, melyik méret a jó.
+
+T76 – Élesítés visszavonása (0.4.2, versenyigazgató gépe)
+  Lépések: Verseny fül → egy csata → „Élesítés” → „Élesítés visszavonása”; utána újra „Élesítés”.
+  Elvárt: nincs hibaüzenet az ablakban, az élesítés újra megy.
+
+T77 – Minimális tempó gyorsgomb (0.4.2, D25; 1 gép)
+  Lépések: Pálya fül → tempó → „55 km/h”, majd „60 km/h”; mentsd a pályatervet; menj egy lassú
+  futást (55 km/h alatt).
+  Elvárt: a minimum 55 / 60 km/h, a teljes pont tempó 65 km/h (ha nem volt nagyobb); a lassú
+  futásnál „Minimális tempó alatt” jelzés.
 
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 
@@ -1278,7 +1328,7 @@ a küszöböket, a pontozási arányt és a zónák távolságait.
 7. TESZTJEGYZŐKÖNYV (minta – másold ki egy jegyzetbe vagy táblázatba)
 ---------------------------------------------------------------------
 Tesztelő neve: ............   Dátum: ............   Pálya: ............   Autó: ............
-Kormány / pedál: ............   App verzió (fejléc): v0.4.1   CSP verzió: ............
+Kormány / pedál: ............   App verzió (fejléc): v0.4.2   CSP verzió: ............
 
 Teszt | Futás ideje (Eredmény fül) | Mit csináltam | Mit várt a bíró | Mit mutatott a program | Megjegyzés
 ------+----------------------------+---------------+-----------------+------------------------+-----------

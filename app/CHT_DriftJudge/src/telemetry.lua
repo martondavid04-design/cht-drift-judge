@@ -14,10 +14,12 @@ telemetry.fields = {
   'se',          -- packed surfaceExtendedType of the 4 wheels (4 bits each), for analysis
   'clutch', 'dslip', -- clutch value as AC gives it, driven wheels spin (tyre surface speed / wheel ground speed - 1)
   'wfb',         -- 0.3.14: bitmask of wheels whose contact point was missing (remote car) and was estimated
+  'nvx', 'nvz',  -- 0.4.2: remote car: the local velocity as it came over the network (lvx / lvz are then
+                 -- worked out from its positions, see remoteVelocity); 0 for the PC's own car
 }
 local precision = {
   t = 3, px = 3, py = 2, pz = 3, lvx = 3, lvz = 3, spd = 2, steer = 1, gas = 2, brake = 2, hb = 2,
-  cd = 3, rpm = 0, clutch = 2, dslip = 2,
+  cd = 3, rpm = 0, clutch = 2, dslip = 2, nvx = 3, nvz = 3,
 }
 
 local tmpLocal = { vec3(), vec3(), vec3(), vec3() }
@@ -37,6 +39,66 @@ end
 
 local lastReset = {}
 
+-- Remote cars (0.4.2). Their localVelocity comes over the network and does not fit their (smoothed)
+-- orientation: on the real runs of 2026-11-30 (21 runs judged both on the pilot's and on a spectator's
+-- PC) the drift angle came out 12–13° too big on average on the spectator's PC, with false spins above
+-- 95° (7 of the 21 runs became zero runs there). Worked out from the car's own positions over the last
+-- 0.1 s, in the frame of its look / side vectors, the angle is within 2–3° of the pilot's own PC
+-- (bias −0.5…−0.9°, the same maximum angle, no false spin). On the PC's own car the two give the same.
+telemetry.remoteWindow = 0.1
+telemetry.remoteFix = true
+local remoteHist = {}
+local sideSign = nil -- +1 / −1: how car.side relates to localVelocity.x (learned from the cars)
+
+local remoteVelocity
+-- lvx, lvz of a remote car from its positions (nil when there is not enough history yet).
+function telemetry.fixRemote(car, t, hist, lv)
+  lv = lv or car.localVelocity
+  hist.pts = hist.pts or {}
+  local lat, fwd = remoteVelocity(car, t, hist)
+  if not lat then return nil end
+  -- the side of the slide: the network value's sign is right, only its size is off; near straight the
+  -- learned side-vector convention decides
+  if math.abs(lv.x) > 1.5 and math.abs(lat) > 1.5 then sideSign = ((lv.x > 0) == (lat > 0)) and 1 or -1 end
+  local sign
+  if math.abs(lv.x) > 0.5 then sign = lv.x < 0 and -1 or 1
+  else sign = ((lat < 0) and -1 or 1) * (sideSign or 1) end
+  return sign * math.abs(lat), fwd
+end
+
+-- The local velocity of any car for a display (the broadcaster HUD): state = a table per car.
+function telemetry.localVelocity(car, t, state)
+  local lv = car.localVelocity
+  if car.isRemote and telemetry.remoteFix then
+    local x, z = telemetry.fixRemote(car, t, state, lv)
+    if x then return x, z end
+  end
+  return lv.x, lv.z
+end
+
+remoteVelocity = function(car, t, hist)
+  local p = car.position
+  local h = hist.pts
+  local last = h[#h]
+  if last and (t < last.t - 1e-6 or (p.x - last.x) ^ 2 + (p.z - last.z) ^ 2 > 100) then
+    h = {} -- time went back (replay, restart) or the car jumped: start again
+    hist.pts = h
+    last = nil
+  end
+  if not last or t > last.t + 1e-6 then h[#h + 1] = { t = t, x = p.x, z = p.z } end
+  local W = telemetry.remoteWindow
+  while #h > 2 and t - h[2].t >= W do table.remove(h, 1) end
+  local a = h[1]
+  local dt = t - a.t
+  if dt < 0.02 or dt > W * 3 then return nil end
+  local vx, vz = (p.x - a.x) / dt, (p.z - a.z) / dt
+  local look, side = car.look, car.side
+  local ll = math.sqrt(look.x * look.x + look.z * look.z)
+  local sl = math.sqrt(side.x * side.x + side.z * side.z)
+  if ll < 0.1 or sl < 0.1 then return nil end
+  return (vx * side.x + vz * side.z) / sl, (vx * look.x + vz * look.z) / ll
+end
+
 -- Builds a sample for car `car` (ac.StateCar) at time `t` (seconds).
 -- own (optional, 0.4.0): a table of its own for the reset detection, so a second sampler of the same car
 -- (the tandem tracker) does not take the reset / jump flags away from the main one.
@@ -46,6 +108,22 @@ function telemetry.sample(car, t, own)
   s.px, s.py, s.pz = p.x, p.y, p.z
   local lv = car.localVelocity
   s.lvx, s.lvz = lv.x, lv.z
+  s.nvx, s.nvz = 0, 0
+  if car.isRemote and telemetry.remoteFix then
+    local hist
+    if own then
+      own.rv = own.rv or { pts = {} }
+      hist = own.rv
+    else
+      hist = remoteHist[car.index]
+      if not hist then hist = { pts = {} }; remoteHist[car.index] = hist end
+    end
+    local x, z = telemetry.fixRemote(car, t, hist, lv)
+    if x then
+      s.nvx, s.nvz = lv.x, lv.z
+      s.lvx, s.lvz = x, z
+    end
+  end
   s.spd = car.speedKmh
   s.steer = car.steer
   s.gas, s.brake, s.hb = car.gas, car.brake, car.handbrake

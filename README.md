@@ -82,6 +82,11 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   (`sim.focusedCar`; szabad kameránál marad a követett). A követett autó eredményét a gép nem küldi el
   a pilóta nevében; a tesztadatokban „futás (néző gépén)” címkével megy, `judgedBy` mezővel. Hiányzó
   kerékadatnál (távoli autó) a kerék helye becsült, a felülete nem számít (`wfb` mező a felvételben).
+- 0.4.2: a távoli autó `localVelocity`-je a hálózatról jön, és nem illik a (simított) irányához: a
+  driftszög a néző gépén ~12°-kal nagyobb volt (D18: ~4 pont különbség). A `telemetry.sample` és a
+  `telemetry.localVelocity` távoli autónál a pozíciókból számol (az utolsó 0,1 s elmozdulása a
+  `look` / `side` vektorokra vetítve, az oldal előjele a hálózati értékből); a hálózati érték a
+  felvételben `nvx` / `nvz`. Kikapcsolható: `telemetry.remoteFix = false`.
 
 ## Szerepek a szerveren (0.3.15)
 
@@ -118,6 +123,10 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
 - 0.4.1: az üzenetekben az autók szerver-azonosítóval (`car.sessionID`, vissza `ac.getCar.serverSlot`),
   mert a helyi sorszám gépenként más (a saját autó mindig a 0.). A csatában lévő két pilóta gépe is
   méri a futást, és `cht.driftjudge.tmes.v1`-gyel elküldi (a chase gépének közelsége pontosabb).
+- 0.4.2: a tandem mérés és a közvetítői HUD is a távoli autók javított szögével számol (lásd fent);
+  a szerkesztőpontok feleakkorák (`ui.pointSize` 0,2–1,0, alap 0,6; `ui.pointSizeV2` egyszeri
+  átállítás); minimális tempó gyorsgombok (55 / 60 km/h); javítás: „Élesítés visszavonása” utáni
+  hiba a Csata nézetben.
 
 ## Pályatervek
 
@@ -129,5 +138,5 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_040.py` – offline tesztek CSP-csonkkal
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_042.py` – offline tesztek CSP-csonkkal
   (`pip install lupa`)

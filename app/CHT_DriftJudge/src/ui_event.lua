@@ -575,10 +575,13 @@ local function battleView(app, E, ev)
         if U.button(((b.firstLead or 'a') == side and '● ' or '') .. tostring(b[side]) .. '##evFirst' .. side, 0, false, 'Ő vezet az 1. futásban (a 2.-ban a másik). Alapból a jobb kvalifikációs helyezett.') then E.setFirstLead(side) end
       end
     end
-    if E.tracker then
+    local tr = E.tracker
+    if tr then
+      -- (0.4.2: the tracker is kept in a local – „Élesítés visszavonása” sets E.tracker to nil in the
+      -- same frame, and the next button read E.tracker.state: „attempt to index field 'tracker'”)
       if U.button('Élesítés visszavonása##evDisarm', 0, false, 'A futás nem lesz mérve (pl. rossz rajt).') then E.disarm() end
       ui.sameLine(0, 6)
-      if U.button('Futás lezárása most##evFinish', 0, E.tracker.state ~= 'running', 'Ha az autók a FINISH előtt megálltak: a futás itt véget ér, és bekerül a csatához.') then E.finishNow() end
+      if U.button('Futás lezárása most##evFinish', 0, tr.state ~= 'running', 'Ha az autók a FINISH előtt megálltak: a futás itt véget ér, és bekerül a csatához.') then E.finishNow() end
     elseif nextSide then
       local lead = nextSide == 'a' and b.a or b.b
       if U.button(string.format('Élesítés: %d. futás – %s vezet##evArm', #(b.runs or {}) + 1, tostring(lead)), 0, false,

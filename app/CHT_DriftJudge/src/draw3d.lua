@@ -39,7 +39,7 @@ draw3d.pointColors = {
   del = rgbm(4, 0.2, 0.2, 1),
   ring = rgbm(0, 0, 0, 1),
 }
-draw3d.pointScale = 1
+draw3d.pointScale = 0.6
 local pointLabelCol = rgbm(4, 4, 4, 1)
 
 local function drawDisc(x, y, z, r, col)
@@ -53,22 +53,23 @@ end
 
 -- kind: 'mid' | 'first' | 'last' | 'hot' | 'del' (or an rgbm); label: number / text above the pole
 function draw3d.pointMarker(p, kind, label, scale)
-  local k = (scale or draw3d.pointScale or 1)
+  -- 0.4.2: half the size of 0.4.1 (D41: the points were too big; the old 0.5× is the new 1.0×, the largest)
+  local k = (scale or draw3d.pointScale or 0.6)
   local col = type(kind) == 'string' and (draw3d.pointColors[kind] or draw3d.pointColors.mid) or (kind or draw3d.pointColors.mid)
   local x, y, z = p.x, (p.y or 0), p.z
-  local r = 0.42 * k
+  local r = 0.21 * k
   -- black ring, then the coloured disc on it
   drawDisc(x, y + lift + 0.01, z, r * 1.35, draw3d.pointColors.ring)
   drawDisc(x, y + lift + 0.02, z, r, col)
   -- pole with a point on top: visible from the far side of the track as well
-  local top = y + 1.1 * k
+  local top = y + 0.55 * k
   v1:set(x, y + lift, z)
   v2:set(x, top, z)
   render.debugLine(v1, v2, col, col)
-  render.debugPoint(v2, 0.45 * k, col)
+  render.debugPoint(v2, 0.225 * k, col)
   if label then
-    v2:set(x, top + 0.35 * k, z)
-    render.debugText(v2, tostring(label), pointLabelCol, 0.9 * math.max(1, k))
+    v2:set(x, top + 0.18 * k, z)
+    render.debugText(v2, tostring(label), pointLabelCol, 0.8)
   end
 end
 
@@ -345,7 +346,7 @@ end
 --         settings (colours), cfg, fill (zone fill), fillOff (off-track strip), fillAlpha }
 function draw3d.drawLayout(l, compiled, opts)
   opts = opts or {}
-  draw3d.pointScale = tonumber(opts.pointSize) or 1
+  draw3d.pointScale = tonumber(opts.pointSize) or 0.6
   if opts.depthOff then render.setDepthMode(render.DepthMode.Off) else render.setDepthMode(render.DepthMode.ReadOnlyLessEqual) end
 
   for _, key in ipairs({ 'start', 'judging', 'finish' }) do
@@ -406,9 +407,9 @@ function draw3d.drawLayout(l, compiled, opts)
     end
     if drawLines and (sel or opts.showPoints) then
       -- selected zone: full markers with numbers; others while editing: smaller markers
-      draw3d.pointScale = (tonumber(opts.pointSize) or 1) * (sel and 1 or 0.6)
+      draw3d.pointScale = (tonumber(opts.pointSize) or 0.6) * (sel and 1 or 0.6)
       draw3d.zonePoints(pts, sel)
-      draw3d.pointScale = tonumber(opts.pointSize) or 1
+      draw3d.pointScale = tonumber(opts.pointSize) or 0.6
     elseif drawLines and #pts == 1 then
       draw3d.pointMarker(pts[1], 'mid')
     end
@@ -514,15 +515,15 @@ function draw3d.drawDraft(points, closed, color)
 end
 
 function draw3d.marker(p, color, text)
-  local k = draw3d.pointScale or 1
+  local k = draw3d.pointScale or 0.6 -- (0.4.2: half of the 0.4.1 size, like the zone points)
   v1:set(p.x, (p.y or 0) + lift, p.z)
   render.setDepthMode(render.DepthMode.Off)
-  render.debugCross(v1, 0.9 * k, color or colSel)
-  drawDisc(p.x, (p.y or 0) + lift + 0.01, p.z, 0.3 * k, draw3d.pointColors.ring)
-  drawDisc(p.x, (p.y or 0) + lift + 0.02, p.z, 0.2 * k, color or colSel)
+  render.debugCross(v1, 0.6 * k, color or colSel)
+  drawDisc(p.x, (p.y or 0) + lift + 0.01, p.z, 0.15 * k, draw3d.pointColors.ring)
+  drawDisc(p.x, (p.y or 0) + lift + 0.02, p.z, 0.1 * k, color or colSel)
   if text then
-    v2:set(p.x, (p.y or 0) + 1.3 * k, p.z)
-    render.debugText(v2, text, color or colSel, 1.0 * math.max(1, k))
+    v2:set(p.x, (p.y or 0) + 0.65 * k + 0.25, p.z)
+    render.debugText(v2, text, color or colSel, 0.9)
   end
   render.setDepthMode(render.DepthMode.Normal)
 end

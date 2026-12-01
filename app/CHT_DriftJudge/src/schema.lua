@@ -20,7 +20,7 @@ schema.impacts = {
 schema.uiDefaults = {
   depthOff = false, showBands = true,
   showCarPoint = false, autoOpenResult = true, saveAborted = false, carMode = 'auto', todoMode = 'panel',
-  fillAlpha = 0.25, pointSize = 1.0, showPaintTool = false,
+  fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
 }
 
@@ -314,9 +314,9 @@ schema.items = {
   { key = 'fillAlpha', store = 'ui', group = 'display', kind = 'slider', min = 0.05, max = 0.8, fmt = '%.2f', impact = 'display',
     label = 'Kitöltés erőssége', desc = 'Mennyire legyen átlátszó a színes kitöltés (kisebb = átlátszóbb, jobban látszik alatta a pálya).',
     effect = 'a pályán látható rajz', keywords = 'átlátszóság szín kitöltés' },
-  { key = 'pointSize', store = 'ui', group = 'display', kind = 'slider', min = 0.5, max = 3, fmt = '%.1f×', impact = 'display',
-    label = 'Zónapontok mérete (szerkesztő)', desc = 'A lerakott zónapontok jelölőjének mérete a pályán: talpkorong fekete kerettel, egy oszlop és a pont sorszáma. Az első pont zöld, az utolsó lila, a többi fehér – így minden zónaszín és az aszfalt mellett is jól látszik.',
-    effect = 'a pályán látható rajz (szerkesztés közben)', keywords = 'pont méret nagyobb jelölő szerkesztő kontraszt' },
+  { key = 'pointSize', store = 'ui', group = 'display', kind = 'slider', min = 0.2, max = 1, fmt = '%.1f×', impact = 'display',
+    label = 'Zónapontok mérete (szerkesztő)', desc = 'A lerakott zónapontok (és a szerkesztő egérjelölőjének) mérete a pályán: talpkorong fekete kerettel, egy oszlop és a pont sorszáma. Az első pont zöld, az utolsó lila, a többi fehér – így minden zónaszín és az aszfalt mellett is jól látszik. A 0.4.2 óta feleakkorák: az 1,0× (a legnagyobb) a régi 0,5×, az alap 0,6×.',
+    effect = 'a pályán látható rajz (szerkesztés közben)', keywords = 'pont méret nagyobb kisebb jelölő szerkesztő kontraszt' },
   { key = 'broadcastHud', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Közvetítői HUD (teljes képernyő)', desc = 'A közvetítéshez (Streamlabs, 1920×1080): tandemben a párosítás, a két autó adatai egymás mellett (szög, sebesség, fordulatszám, fokozat, pedálok, hajtás), a közelség és a győztes; kvalifikációban a követett autó, az utolsó futása és a kvali-táblázat. Online ezzel kapcsol be, a telepített appban a „CHT Közvetítő HUD” ablakkal.',
     effect = 'a képernyő (közvetítés)', keywords = 'stream közvetítés streamer broadcast obs streamlabs overlay' },

@@ -5,7 +5,7 @@
 -- The same code runs as an installed Lua app (apps/lua/CHT_DriftJudge) and as an online script that the
 -- server sends to every player (one bundled file from GitHub, see tools/build.py and src/platform.lua).
 
-local APP_VERSION = '0.4.1'
+local APP_VERSION = '0.4.2'
 
 local callable = require('src/fn').callable
 local config = require('src/config')
@@ -56,6 +56,13 @@ if visibility.migrate(app.settings) then storage.saveSettings(app.settings) end
 if not app.settings.ui.carModeAuto then
   if app.settings.ui.carMode == nil or app.settings.ui.carMode == 'own' then app.settings.ui.carMode = 'auto' end
   app.settings.ui.carModeAuto = true
+  storage.saveSettings(app.settings)
+end
+-- 0.4.2 (D41): the editor's zone points are half as big (the old 0.5× is the new 1.0×, the largest); the
+-- size goes to the new default once – the old values (0.5–3×) would all be the largest size or above.
+if not app.settings.ui.pointSizeV2 then
+  app.settings.ui.pointSize = 0.6
+  app.settings.ui.pointSizeV2 = true
   storage.saveSettings(app.settings)
 end
 
@@ -828,7 +835,7 @@ local function drawTrack()
   opts.fill = vis('fills')
   opts.fillOff = vis('offtrack')
   opts.fillAlpha = type(ui_.fillAlpha) == 'number' and ui_.fillAlpha or 0.25
-  opts.pointSize = type(ui_.pointSize) == 'number' and ui_.pointSize or 1
+  opts.pointSize = type(ui_.pointSize) == 'number' and math.max(0.2, math.min(1, ui_.pointSize)) or 0.6
   if vis('bins') and app.lastResult and app.resultLayout == app.layout then
     opts.bins = {}
     for _, z in ipairs(app.lastResult.zones or {}) do if z.index then opts.bins[z.index] = z.bins end end

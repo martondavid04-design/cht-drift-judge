@@ -1530,6 +1530,18 @@ function editor.tempoPanel()
     end
     changed()
   end
+  -- 0.4.2 (D25): the CHT minimum is 55–60 km/h for now (it may change): one click sets it
+  U.text('Gyors beállítás (CHT: 55–60 km/h):', 12, U.col.dim)
+  for _, pv in ipairs({ 55, 60 }) do
+    ui.sameLine(0, 6)
+    if U.button(string.format('%d km/h##tempoPreset%d', pv, pv), 0, l.tempoMin == pv,
+      string.format('Minimális tempó: %d km/h. A teljes pont tempó %d km/h lesz, ha eddig nem volt nagyobb megadva.', pv, pv + 10)) then
+      pushUndo()
+      l.tempoMin = pv
+      if not l.tempoFull or l.tempoFull <= pv then l.tempoFull = pv + 10 end
+      changed()
+    end
+  end
   if l.tempoMin then
     U.text('Teljes pont tempó, km/h:', 13, U.col.text)
     ui.sameLine(190)

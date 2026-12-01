@@ -13,6 +13,7 @@ local U = require('src/ui_common')
 local geom = require('src/geom')
 local Live = require('src/ui_live')
 local bracket = require('src/bracket')
+local telemetry = require('src/telemetry')
 
 local B = {}
 
@@ -33,11 +34,17 @@ local function nameOf(i)
   return ok and n and tostring(n) or '?'
 end
 
+-- (0.4.2: remote cars' angle from their positions – the network velocity shows ~12° too much)
+local velState = {}
 local function angleOf(c, cfg)
   if not c or (c.speedKmh or 0) < (cfg and cfg.minSpeed or 15) then return 0, 0 end
-  local lv = c.localVelocity
-  if not lv then return 0, 0 end
-  return geom.driftAngle(lv.x or 0, lv.z or 0)
+  if not c.localVelocity then return 0, 0 end
+  local st = velState[c.index or 0]
+  if not st then st = {}; velState[c.index or 0] = st end
+  local okT, simT = pcall(function() return ac.getSim().time end)
+  local t = (okT and type(simT) == 'number') and simT / 1000 or os.clock()
+  local x, z = telemetry.localVelocity(c, t, st)
+  return geom.driftAngle(x or 0, z or 0)
 end
 
 -- Panel helpers (o = origin of the 1920×1080 canvas on this window, k = scale)

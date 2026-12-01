@@ -223,14 +223,14 @@ def editor_points():
     """)
     d3 = req(L, 'src/draw3d')
     schema = req(L, 'src/schema')
-    check(schema.byKey.pointSize is not None and schema.uiDefaults.pointSize == 1, 'új beállítás: Zónapontok mérete (alap 1×)')
+    check(schema.byKey.pointSize is not None and abs(schema.uiDefaults.pointSize - 0.6) < 1e-9, 'beállítás: Zónapontok mérete (0.4.2 óta alap 0,6×)')
     z = app.layout.zones[1]
     n = len(z.points)
-    opts = L.table_from({'selectedZone': 1, 'showPoints': True, 'pointSize': 2, 'settings': app.settings})
+    opts = L.table_from({'selectedZone': 1, 'showPoints': True, 'pointSize': 1, 'settings': app.settings})
     d3.drawLayout(app.layout, app.compiled, opts)
     circles = lua_list(stub.circles)
-    big = [c for c in circles if c.r >= 0.42 * 2 - 1e-6]
-    check(len(big) >= n, f'kijelölt zóna: {n} pont, mindegyik talpkorong fekete kerettel (2× méret)')
+    big = [c for c in circles if c.r >= 0.21 - 1e-6]  # 0.4.2: half size (1.0× = the 0.3.14 0.5×)
+    check(len(big) >= n, f'kijelölt zóna: {n} pont, mindegyik talpkorong fekete kerettel (1,0×, a legnagyobb méret)')
     texts = lua_list(stub.texts)
     check(all(str(k) in texts for k in range(1, n + 1)), 'a pontok sorszáma kiírva (1…' + str(n) + ')')
     pc = d3.pointColors
