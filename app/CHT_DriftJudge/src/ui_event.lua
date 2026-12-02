@@ -6,6 +6,7 @@ local U = require('src/ui_common')
 local platform = require('src/platform')
 local bracket = require('src/bracket')
 local decelmap = require('src/decelmap')
+local checklist = require('src/checklist')
 
 local V = {}
 
@@ -13,6 +14,25 @@ local view = nil              -- 'quali' | 'bracket' | 'battle' | 'log' (nil = b
 local newName = 'CHT verseny'
 local dedDraft = {}
 local showSettings = false
+local showCheck = nil         -- nil = open while something is missing
+local seasonDraft, roundDraft = nil, nil
+
+-- F10: common reasons of a deduction as buttons (they go into the note; the points are still the judge's)
+V.dedReasons = { 'korai szögvesztés', 'vonal', 'lassítás a zöldben', 'késői indítás', 'kontakt', 'túl messze (chase)', 'korrekció', 'pályaelhagyás' }
+function V.addReason(noteText, reason)
+  noteText = tostring(noteText or '')
+  if noteText:find(reason, 1, true) then return noteText end
+  return noteText == '' and reason or (noteText .. ', ' .. reason)
+end
+local function reasonButtons(id, noteText)
+  local changed = nil
+  for i, r in ipairs(V.dedReasons) do
+    if i > 1 then ui.sameLine(0, 4) end
+    if U.button(r .. '##rsn_' .. id .. i, 0, false, 'A megjegyzéshez adja (a levonás pontját továbbra is te írod be).') then changed = V.addReason(changed or noteText, r) end
+  end
+  return changed
+end
+V.reasonButtons = reasonButtons
 
 local function t1(v) if v == nil then return '–' end return U.t1(v) end
 local function pct(v) if v == nil then return '–' end return string.format('%.0f%%', v * 100) end
@@ -130,10 +150,63 @@ local function settingsPanel(app, E)
     E.setDiscord(not dc)
   end
   ui.offsetCursorY(4)
+  -- championship (F06)
+  seasonDraft = seasonDraft or ev.season or ''
+  roundDraft = roundDraft or ev.round or ''
+  U.text('Bajnokság:', 12, U.col.dim)
+  ui.sameLine(110)
+  ui.setNextItemWidth(220)
+  local st = ui.inputText('##evSeason', seasonDraft)
+  if type(st) == 'string' then seasonDraft = st end
+  U.tip('A bajnokság neve (pl. „CHT Bajnokság 2026”). Az azonos nevű, befejezett versenyek pontjai összeadódnak; az állás a Bajnokság nézetben és Discordon. Üres = nem bajnoki verseny.')
+  ui.sameLine(0, 6)
+  ui.setNextItemWidth(130)
+  local rt = ui.inputText('##evRound', roundDraft)
+  if type(rt) == 'string' then roundDraft = rt end
+  U.tip('A forduló neve (pl. „1. forduló”).')
+  ui.sameLine(0, 6)
+  if U.button('Mentés##evSeasonSave', 0, seasonDraft == (ev.season or '') and roundDraft == (ev.round or ''), 'A bajnokság és a forduló mentése ehhez a versenyhez.') then
+    E.setSeason(seasonDraft, roundDraft)
+  end
+  U.text(string.format('Pontok: 1. %d · 2. %d · 3. %d · 4. %d · 5–8. %d–%d · 9–16. %d–%d · 17–32. %d–%d · csak kvali %d · kvali 1–3. +%d/+%d/+%d',
+    E.seasonPoints[1], E.seasonPoints[2], E.seasonPoints[3], E.seasonPoints[4], E.seasonPoints[5], E.seasonPoints[8], E.seasonPoints[9], E.seasonPoints[16],
+    E.seasonPoints[17], E.seasonPoints[32], E.seasonQualiOnly, E.seasonQualiBonus[1], E.seasonQualiBonus[2], E.seasonQualiBonus[3]), 11, U.col.dim)
+  ui.offsetCursorY(4)
+  local ac_ = E.autoCall
+  if U.button((ac_ and '● ' or '○ ') .. 'Hívás magától##evAutoCall', 0, false,
+    'A pilóták képernyőjén magától megjelenik, ha ők jönnek: kvalifikációban a sorrend szerint (Most / Készül), csatában élesítéskor (Lead / Chase).') then
+    E.autoCall = not ac_
+    app.settings.ui.eventAutoCall = E.autoCall
+    if app.saveSoon then app.saveSoon() end
+  end
+  ui.offsetCursorY(4)
   if U.button('Verseny bezárása ezen a gépen##evClose', 0, false, 'A verseny ezen a gépen elmentve megmarad (Verseny fül → Korábbi versenyek → Megnyitás); a többi gép a legutóbbi állapotot látja.') then
     E.ev = nil
   end
 end
+
+-- Before the competition (F01): what is ready and what is missing.
+local function checkPanel(app, E)
+  local items = checklist.items(app)
+  local level, bad = checklist.summary(items)
+  local open = showCheck
+  if open == nil then open = bad > 0 end
+  if U.button(string.format('%s Ellenőrzés a verseny előtt: %s##evCheck', open and '▾' or '▸', bad == 0 and 'minden rendben' or (bad .. ' hiányzik')), 0, false,
+    'Üzenetek, pályaterv, programverzió, bírók, közvetítő, szerverbeállítások (pilotScores, REQUIRED), Discord, bajnokság.') then
+    showCheck = not open
+  end
+  if not open then return end
+  ui.offsetCursorX(12)
+  ui.beginGroup()
+  for _, it in ipairs(items) do
+    U.text(it.ok == true and '✓' or (it.ok == false and '✗' or '·'), 13, it.ok == true and U.col.green or (it.ok == false and U.col.red or U.col.dim), true)
+    ui.sameLine(24)
+    U.text(it.text, 12, it.ok == false and U.col.orange or U.col.text)
+    if it.tip then U.tip(it.tip) end
+  end
+  ui.endGroup()
+end
+V.checkPanel = checkPanel
 
 local function header(app, E, ev)
   local director = E.isDirector()
@@ -185,12 +258,16 @@ local function header(app, E, ev)
     settingsPanel(app, E)
     ui.endGroup()
   end
+  if director then checkPanel(app, E) end
   ui.offsetCursorY(4)
   local v = view or (ev.phase == 'quali' and 'quali' or 'battle')
   tabButton('quali', 'Kvalifikáció', v == 'quali', 'A kvalifikáció rangsora (C13), 3. esély, kivétel, a tábla összeállítása.')
   tabButton('bracket', 'Tábla', v == 'bracket', 'A Top 32 / 16 / 8 tábla.')
   tabButton('battle', 'Csata', v == 'battle', 'Az aktuális tandem csata: élesítés, mérés, levonás, szavazás.')
   tabButton('standings', ev.phase == 'done' and 'Végeredmény' or 'Állás', v == 'standings', 'Ki hányadik (a győztes, a döntős, aztán körönként a kiesők a kvalifikációs helyük szerint), másolható Discordra.')
+  if (ev.season or '') ~= '' then
+    tabButton('season', 'Bajnokság', v == 'season', 'A bajnokság állása (' .. tostring(ev.season) .. ') a közös adattáblázatból: a befejezett fordulók pontjai összeadva.')
+  end
   tabButton('log', 'Napló', v == 'log', 'Minden döntés és változás időrendben.')
   ui.dummy(vec2(0, 0))
   ui.separator()
@@ -219,6 +296,7 @@ local function qualiView(app, E, ev)
     U.text(string.format('A kvalifikáció lezárva (%s – %s). A tábla ebből a rangsorból készült.', tostring(ev.quali.from or ''), tostring(ev.quali.to or '')), 12, U.col.dim)
   end
   U.text(string.format('%d továbbjutó · rangsor: legjobb futás → második → a legjobb Line / Angle / Stílus pontja → a másodiké (C13).', nOk), 12, U.col.dim)
+  if ev.phase == 'quali' then V.orderPanel(app, E, ev) end
   -- table
   local y0 = ui.getCursorY()
   local cols = { 0, 42, 230, 310, 390, 600, 660 }
@@ -386,6 +464,9 @@ local function deductionPanel(app, E, b, run, target)
   local t = ui.inputText('##evDedN_' .. key, dd.note)
   if type(t) == 'string' then dd.note = t end
   U.tip('Megjegyzés (pl. „kontakt a 2. zónában”, „lassú indítás”).')
+  ui.offsetCursorX(70)
+  local nr = reasonButtons('ev' .. key, dd.note)
+  if nr then dd.note = nr end
   ui.sameLine(0, 6)
   if U.button('Mentés##evDedS_' .. key, 0, false, 'A levonás / megjegyzés a versenyhez kerül (a versenyigazgató gépére megy). 0 pont és üres szöveg = törlés.') then
     local ok = E.sendDeduction(b.id, run.n, target, dd.amount, dd.note)
@@ -490,6 +571,13 @@ local function votePanel(app, E, ev, b, live)
     end
   else
     for j in pairs(votes) do U.text('  ' .. j .. ': szavazott', 12, U.col.dim) end
+    -- F11: who has not voted yet (orange after 20 s)
+    local missing = E.voteMissing(b, pair)
+    if complete and #missing > 0 then
+      local late = E.voteOverdue(b, pair)
+      U.text('  Még nem szavazott: ' .. table.concat(missing, ', '), 12, late and U.col.orange or U.col.dim, late)
+      if late then U.tip(string.format('A szavazás %d másodperce tart. A bíró gépén villog a szavazás gomb; ha szóban mondja, alább beírhatod helyette.', E.voteRemindAfter)) end
+    end
   end
   if b.winner then
     if director then
@@ -503,6 +591,12 @@ local function votePanel(app, E, ev, b, live)
   -- own vote
   if E.isJudge() then
     local mine = E.myVotes[b.id .. '#p' .. pair]
+    -- F11: blinks when the voting has been waiting for 20 s and this judge has not voted
+    if complete and not mine and E.voteOverdue(b, pair) then
+      local blink = math.floor(os.clock() * 2) % 2 == 0
+      U.text('SZAVAZZ!', 15, blink and U.col.orange or U.col.yellow, true)
+      ui.sameLine(0, 8)
+    end
     U.text('Szavazatod:', 12, U.col.dim)
     ui.sameLine(90)
     for _, opt in ipairs({ { 'a', (b.a or 'A') .. ' nyert' }, { 'b', (b.b or 'B') .. ' nyert' }, { 'omt', 'One More Time' } }) do
@@ -601,6 +695,17 @@ local function battleView(app, E, ev)
       ui.sameLine(0, 6)
       if U.button('Utolsó futás törlése (újrafutás)##evDelRun', 0, false, 'Rossz rajt, technikai hiba: az utolsó futás törlődik, és újra lehet futni.') then E.deleteLastRun() end
     end
+    -- F05: call the two pilots to the start (big text on their screen), optionally with a countdown
+    if nextSide or E.tracker then
+      if U.button('Hívás a rajthoz##evCall', 0, false, 'A két pilóta képernyőjén nagy felirat: „TE JÖSSZ – LEAD / CHASE”. Élesítéskor magától is megy (ha a „Hívás magától” be van kapcsolva).') then
+        E.sendCall('battle')
+        if app.status then app.status('Hívás elküldve a két pilótának.', U.col.green) end
+      end
+      ui.sameLine(0, 6)
+      if U.button('3-2-1 visszaszámlálás##evCount', 0, false, 'A két pilóta képernyőjén 3-2-1, aztán „RAJT!”.') then
+        E.sendCall('battle', 3)
+      end
+    end
   end
   -- camera: judge 1 follows the lead, judge 2 the chase (A13); the broadcaster either
   if callable(ac.focusCar) then
@@ -615,6 +720,38 @@ local function battleView(app, E, ev)
       ui.sameLine(0, 6)
       if U.button(string.format('%s (%s)##evCam_%s', tostring(b[side]), side == leadSide and 'lead' or 'chase', side), 0, idx == nil,
         'A kamera erre az autóra vált (A13: az 1. bíró a leadet, a 2. a chase-t nézi).') then pcall(ac.focusCar, idx) end
+    end
+    -- F09 / F18: the camera switches by itself when a run is armed
+    local auto = app.settings.ui.autoCamera ~= false
+    ui.sameLine(0, 12)
+    if U.button((auto and '● ' or '○ ') .. 'Kamera magától##evAutoCam', 0, false,
+      'Élesítéskor a kamera magától vált: az 1. bíró a leadre, a 2. a chase-re (A13), a közvetítő a leadre. Kikapcsolva csak a gombokkal.') then
+      app.settings.ui.autoCamera = not auto
+      if app.saveSoon then app.saveSoon() end
+    end
+    if app.cameraRoleText then ui.sameLine(0, 8); U.text(app.cameraRoleText(), 11, U.col.dim) end
+  end
+  -- F12: both cars' lines on the track after the run; F13: replay from the start of the run
+  if E.lastPaths or E.isJudge() then
+    local on = app.settings.ui.battleLines ~= false
+    if U.button((on and '● ' or '○ ') .. 'Nyomvonalak a pályán##evLines', 0, false,
+      'A legutóbbi mért futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő élesítésig – látszik, követte-e a chase a lead vonalát.') then
+      app.settings.ui.battleLines = not on
+      if app.saveSoon then app.saveSoon() end
+    end
+    if E.lastPaths then ui.sameLine(0, 6); U.text(string.format('(%s · %s)', tostring(E.lastPaths.leadName or 'lead'), tostring(E.lastPaths.chaseName or 'chase')), 11, U.col.dim) end
+    ui.sameLine(0, 12)
+    local canReplay = app.replayAvailable and app.replayAvailable()
+    local key = (live and live.battle == b.id and (b.id .. '#' .. tostring(live.run))) or (cur and (b.id .. '#' .. tostring(cur.run))) or nil
+    if U.button('Visszajátszás (a futás eleje)##evReplay', 0, not canReplay,
+      canReplay and 'Az AC visszajátszása a futás elejére ugrik (a futás kezdete óta eltelt idővel visszatekerve). Kilépés: a visszajátszásból ugyanígy, vagy a gombbal.'
+      or 'Csak a telepített appban működik: a CSP az online scriptnek nem engedi a visszajátszás vezérlését.') then
+      local ok, err = app.replayRun(key)
+      if app.status then app.status(ok and 'Visszajátszás: a futás eleje.' or ('A visszajátszás nem indult: ' .. tostring(err)), ok and U.col.green or U.col.orange) end
+    end
+    if canReplay and app.inReplay and app.inReplay() then
+      ui.sameLine(0, 6)
+      if U.button('Vissza élőbe##evReplayOff', 0, false, 'Kilépés a visszajátszásból.') then app.replayStop() end
     end
   end
   ui.separator()
@@ -672,7 +809,83 @@ local function standingsView(app, E, ev)
     ui.sameLine(280)
     U.text(e.out and tostring(e.why or 'kiesett a kvalifikációban') or tostring(e.stage), 12, e.place == 1 and U.col.green or U.col.dim)
     if e.quali and e.stage ~= 'Kvalifikáció' then ui.sameLine(440); U.text(string.format('kvali %d.', e.quali), 12, U.col.dim) end
-    if e.best then ui.sameLine(440); U.text(string.format('legjobb %.1f', e.best), 12, U.col.dim) end
+    if e.best then ui.sameLine(440); U.text('legjobb ' .. U.t1(e.best), 12, U.col.dim) end
+  end
+end
+
+-- Qualifying order (F04): draw, now / next, call.
+function V.orderPanel(app, E, ev)
+  local director = E.isDirector()
+  local q = ev.quali or {}
+  ui.offsetCursorY(4)
+  if q.order then
+    local now, nxt = E.orderNow()
+    U.text('Sorrend:', 13, U.col.text, true)
+    ui.sameLine(0, 8)
+    U.text(now and ('MOST: ' .. now) or 'a sorrend végére értünk', 14, now and U.col.green or U.col.dim, true)
+    if nxt then ui.sameLine(0, 14); U.text('KÉSZÜL: ' .. nxt, 13, U.col.yellow, true) end
+    if director then
+      ui.sameLine(0, 14)
+      if U.button('◀##evOrdPrev', 26, (q.pos or 1) <= 1, 'Vissza az előzőre.') then E.orderMove(-1) end
+      ui.sameLine(0, 4)
+      if U.button('▶##evOrdNext', 26, (q.pos or 1) > #q.order, 'A következő pilóta jön (magától is lép, ha a mostani lefutotta a köreit).') then E.orderMove(1) end
+      ui.sameLine(0, 8)
+      if U.button('Hívás##evOrdCall', 0, now == nil, 'A mostani pilóta képernyőjén „TE JÖSSZ”, a következőén „KÉSZÜLJ”.') then
+        E.sendCall('quali')
+        if app.status then app.status('Hívás elküldve: ' .. tostring(now), U.col.green) end
+      end
+    end
+    -- the whole order in one line (who is done, who is now)
+    local parts = {}
+    for i, n in ipairs(q.order) do
+      parts[#parts + 1] = (i == q.pos and '▶ ' or '') .. i .. '. ' .. n
+    end
+    U.wrapped(table.concat(parts, '   '), 12, U.col.dim)
+    if director then
+      for i, n in ipairs(q.order) do
+        if i > 1 then ui.sameLine(0, 4) end
+        if i > 24 then break end
+        if U.button(tostring(i) .. '##evOrdSet' .. i, 24, false, n .. ' jöjjön most.') then E.orderSet(i) end
+      end
+      if U.button('Új sorsolás##evOrdRedo', 0, false, 'Új sorrend (a mostani pilótáktól).') then E.drawOrder() end
+      ui.sameLine(0, 6)
+      if U.button('Sorrend törlése##evOrdClear', 0, false, 'Nincs sorrend: mindenki akkor fut, amikor akar.') then E.orderClear() end
+    end
+  elseif director then
+    if U.button('Kvali-sorrend sorsolása##evOrdDraw', 0, false,
+      'Kisorsolja a kvalifikáció sorrendjét a fent lévő pilótákból (a bírók és a közvetítő nélkül). A közvetítésen és a pilóták képernyőjén „Most / Készül”; aki lefutotta a köreit (2, 3. eséllyel 3), után magától jön a következő.') then
+      local ok, err = E.drawOrder()
+      if not ok and app.status then app.status('Nem sikerült: ' .. tostring(err), U.col.orange) end
+    end
+    ui.sameLine(0, 8)
+    U.text('(nincs sorrend: mindenki akkor fut, amikor akar)', 12, U.col.dim)
+  end
+end
+
+-- Championship (F06): the standings from the data sheet.
+local function seasonView(app, E, ev)
+  local S = E.season
+  if (S.name ~= ev.season or S.state == 'none') and S.state ~= 'loading' then E.fetchSeason(ev.season) end
+  U.text('Bajnokság: ' .. tostring(ev.season) .. ((ev.round or '') ~= '' and (' · most: ' .. ev.round) or ''), 15, U.col.text, true)
+  ui.sameLine(0, 12)
+  if U.button('Frissítés##evSeasonR', 0, S.state == 'loading', 'Újra lekéri az állást a közös adattáblázatból.') then E.season.state = 'none'; E.fetchSeason(ev.season) end
+  U.text('A befejezett, azonos nevű versenyek pontjai összeadva (a helyezés pontja + kvali-bónusz). A mostani verseny a befejezése után számít.', 12, U.col.dim)
+  if S.state == 'loading' then U.text('Betöltés…', 12, U.col.dim) return end
+  if S.state == 'error' then U.text('Nem sikerült lekérni: ' .. tostring(S.error), 12, U.col.orange) return end
+  if S.state == 'off' then U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim) return end
+  local rows = S.rows or {}
+  if #rows == 0 then U.text('Még nincs befejezett forduló ebben a bajnokságban.', 12, U.col.dim) return end
+  U.text(string.format('%d forduló: %s', #(S.rounds or {}), table.concat(S.rounds or {}, ', ')), 12, U.col.dim)
+  for i, r in ipairs(rows) do
+    U.text(string.format('%d.', r.place or i), 14, i == 1 and U.col.orange or U.col.text, i <= 3)
+    ui.sameLine(44); ui.text(tostring(r.name))
+    ui.sameLine(260); U.text(string.format('%d pont', tonumber(r.points) or 0), 14, U.col.green, true)
+    ui.sameLine(360); U.text(string.format('%d forduló · győzelem %d · legjobb hely %s', tonumber(r.rounds) or 0, tonumber(r.wins) or 0, tostring(r.bestPlace or '–')), 12, U.col.dim)
+  end
+  if U.button('Másolás (Discord / Facebook)##evSeasonCopy', 0, false, 'A bajnokság állása szövegként a vágólapra.') then
+    local lines = { 'Bajnokság: ' .. tostring(ev.season) }
+    for i, r in ipairs(rows) do lines[#lines + 1] = string.format('%d. %s – %d pont', r.place or i, tostring(r.name), tonumber(r.points) or 0) end
+    copy(app, table.concat(lines, '\n'), 'A bajnokság állása')
   end
 end
 
@@ -699,6 +912,7 @@ function V.drawTab(app)
     elseif v == 'bracket' then bracketView(app, E, ev)
     elseif v == 'battle' then battleView(app, E, ev)
     elseif v == 'standings' then standingsView(app, E, ev)
+    elseif v == 'season' then seasonView(app, E, ev)
     else logView(app, E, ev) end
   end)
 end

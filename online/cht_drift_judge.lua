@@ -378,6 +378,136 @@ end
 return B
 end
 
+__modules['src/checklist'] = function(...)
+-- CHT Drift Judge – before the competition (0.5.0, F01): what is ready and what is missing, at a glance,
+-- on top of the Verseny tab (for the race director). Each item: { ok = true | false | nil (= just a note),
+-- text, tip }. Nothing here changes anything – the buttons next to the items only jump to the place where it
+-- can be done.
+
+local platform = require('src/platform')
+
+local C = {}
+
+local function connected(idx)
+  local ok, c = pcall(ac.getCar, idx)
+  return ok and c ~= nil and c.isConnected ~= false
+end
+
+local function nameOf(idx)
+  local ok, n = pcall(ac.getDriverName, idx)
+  return ok and n and tostring(n) or '?'
+end
+
+-- REQUIRED in the server's [SCRIPT_…] section (online only): 1 = the program is a must (B12), nil = unknown.
+function C.required()
+  if not platform.online or not ac.configValues then return nil end
+  local ok, vals = pcall(ac.configValues, { REQUIRED = -1 })
+  if not ok or type(vals) ~= 'table' then return nil end
+  local v = tonumber(vals.REQUIRED)
+  if v == nil or v < 0 then return nil end
+  return v == 1
+end
+
+function C.items(app)
+  local E = app.event
+  local ev = E and E.ev
+  local N = app.netsync
+  local out = {}
+  local function add(ok, text, tip) out[#out + 1] = { ok = ok, text = text, tip = tip } end
+
+  -- messages between the PCs (AssettoServer)
+  local okS, sim = pcall(ac.getSim)
+  local msgs = okS and sim and sim.directMessagingAvailable == true
+  add(msgs, msgs and 'Üzenetek a gépek között: rendben' or 'Üzenetek a gépek között: NEM elérhetők',
+    'A szavazatok, a pilóták eredményei és a hívások üzenetben mennek (AssettoServer, EnableClientMessages). Enélkül a verseny nem működik rendesen.')
+
+  -- the competition's layout is loaded here
+  if ev then
+    local same = app.layout and (ev.layout == '' or app.layout.name == ev.layout)
+    add(same, same and ('Pályaterv: ' .. tostring(ev.layout)) or string.format('Pályaterv: most „%s” van betöltve, a versenyé „%s”', tostring(app.layout and app.layout.name), tostring(ev.layout)),
+      'A kvalifikáció és a tandem mérés a betöltött pályatervvel számol (Pálya fül 1. lépés).')
+  end
+
+  -- everyone scores with the same layout and program (F02)
+  local okN, n = pcall(function() return sim.carsCount end)
+  local others, diffLayout, diffVersion, noProgram = 0, {}, {}, {}
+  for i = 1, (okN and n or 1) - 1 do
+    if connected(i) then
+      local okC, c = pcall(ac.getCar, i)
+      if not (okC and c and c.isAIControlled == true) then
+        others = others + 1
+        local p = N and N.peer and N.peer(i)
+        if not p then
+          noProgram[#noProgram + 1] = nameOf(i)
+        else
+          if p.appVersion ~= '' and p.appVersion ~= app.version then diffVersion[#diffVersion + 1] = string.format('%s (%s)', nameOf(i), p.appVersion) end
+          local mm = N.layoutMismatch and N.layoutMismatch(i)
+          if mm then diffLayout[#diffLayout + 1] = string.format('%s (%s)', nameOf(i), mm.name ~= '' and mm.name or '?') end
+        end
+      end
+    end
+  end
+  add(#noProgram == 0, #noProgram == 0 and string.format('A program mindenkinél fut (%d gép)', others + 1)
+    or ('Nem jelzett a programja: ' .. table.concat(noProgram, ', ')),
+    'Minden gép, amin fut a program, belépéskor jelez. Akinél nem jelzett, ott nem fut (vagy épp most lépett be): a versenyen REQUIRED = 1 kell.')
+  add(#diffVersion == 0, #diffVersion == 0 and ('Programverzió mindenkinél: ' .. app.version) or ('Más programverzió: ' .. table.concat(diffVersion, ', ')),
+    'Régi telepített app fut nála: frissítse a mappát (vagy nevezze át, és a szerverről kapott változat fut).')
+  add(#diffLayout == 0, #diffLayout == 0 and 'Pályaterv mindenkinél ugyanaz' or ('Más pályaterv: ' .. table.concat(diffLayout, ', ')),
+    'Más zónákkal más pont jön ki. Nála: Pálya fül → a verseny pályatervének betöltése, vagy „Frissítés a szerverről”.')
+
+  -- judges and the broadcaster on the server
+  if ev then
+    local needed = E.judgeNeeded()
+    local on = {}
+    for _, j in ipairs(ev.judges or {}) do
+      local idx = E.carOf(j)
+      if idx ~= nil and connected(idx) then on[#on + 1] = j end
+    end
+    add(#on >= needed, string.format('Bírók fent: %d / %d%s', #on, needed, #on > 0 and (' (' .. table.concat(on, ', ') .. ')') or ''),
+      'A verseny bírói (Verseny fül → Beállítások → Kijelölt bírók): legalább annyi legyen fent, ahány szavazat kell a döntéshez.')
+  end
+  local streamer = nil
+  for idx, p in pairs(N and N.peers or {}) do
+    local r = app.roles and app.roles.roleOf and app.roles.roleOf(p.steamId)
+    if (r == 'streamer' or p.role == 'streamer') and N.peer(idx) then streamer = p.name end
+  end
+  if platform.serverRole() == 'streamer' then streamer = nameOf(0) end
+  add(streamer ~= nil and true or nil, streamer and ('Közvetítő gép fent: ' .. streamer) or 'Közvetítő gép: nincs fent (ha lesz közvetítés)',
+    'A közvetítő szerepet a szerveradmin adja a Versenyzők fülön; a közvetítői HUD a Verseny fülön kapcsolható.')
+
+  -- server settings (B12): the points hidden from the pilots, the program required
+  if platform.online then
+    local hidden = not platform.flag('pilotScores')
+    add(hidden, hidden and 'A pontok rejtve a pilóták elől (pilotScores = 0)' or 'A pilóták látják a pontokat (pilotScores = 1)',
+      'Versenyen a pontokat csak a bírók és a közvetítő látják: a szerver CSP Extra Options [SCRIPT_1] részében pilotScores = 0.')
+    local req = C.required()
+    add(req == true and true or (req == false and false or nil), req == true and 'A program kötelező (REQUIRED = 1)'
+      or (req == false and 'A program nem kötelező (REQUIRED = 0)' or 'REQUIRED: nem olvasható ki ezen a gépen'),
+      'Versenyen REQUIRED = 1 (B12): akinél nem töltődik be a program, nem léphet be.')
+  end
+
+  -- Discord, championship
+  if ev then
+    add(nil, ev.discord ~= false and 'Discord: az állás a csatornára megy' or 'Discord: kikapcsolva ennél a versenynél',
+      'Verseny fül → Beállítások. A webhookot a táblázat scriptjében kell beállítani.')
+    add(nil, (ev.season or '') ~= '' and string.format('Bajnokság: %s%s', ev.season, (ev.round or '') ~= '' and (' · ' .. ev.round) or '') or 'Nem bajnoki verseny',
+      'Verseny fül → Beállítások → Bajnokság: azonos nevű versenyek pontjai összeadódnak (a táblázat számolja).')
+  end
+  return out
+end
+
+-- 'ok' | 'warn' | 'error' and the number of problems
+function C.summary(items)
+  local bad, notes = 0, 0
+  for _, it in ipairs(items) do
+    if it.ok == false then bad = bad + 1 elseif it.ok == nil then notes = notes + 1 end
+  end
+  return bad == 0 and 'ok' or 'error', bad
+end
+
+return C
+end
+
 __modules['src/colors'] = function(...)
 -- CHT Drift Judge – zone colours (3D drawing on the track, 2D map). Changeable in
 -- Beállítások → Zónák színei; stored in settings.ui.zoneColors = { OZ = { r, g, b }, ... } (0..1).
@@ -1533,6 +1663,23 @@ function draw3d.drawDecelMap(path, cm, labels)
 end
 
 -- Run trace (rear midpoints), coloured by angle.
+-- 0.5.0: a line of points { x, y, z, a? } – one colour, or (byAngle = target angle) red → green by the
+-- angle at each point (the ghost line, F30). Thin lines a little above the road.
+function draw3d.drawPath(pts, color, byAngle, step)
+  if not pts or #pts < 2 then return end
+  step = step or 1
+  render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
+  local prev = pts[1]
+  for i = 1 + step, #pts, step do
+    local b = pts[i]
+    local c = color
+    if byAngle and byAngle > 0 then c = mixColor((b.a or 0) / byAngle) end
+    line(prev.x, (prev.y or 0) + 0.05, prev.z, b.x, (b.y or 0) + 0.05, b.z, c)
+    prev = b
+  end
+  render.setDepthMode(render.DepthMode.Normal)
+end
+
 function draw3d.drawTrace(trace, y)
   if not trace or #trace < 2 then return end
   render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
@@ -3172,9 +3319,21 @@ E.refreshEvery = 60        -- s: other PCs re-read the competition at least this
 E.autoNext = true          -- after run 1 of a pair, the 2nd run (lead swapped) is armed by itself
 E.clockFn = nil
 local function clock() return (E.clockFn or os.clock)() end
+-- 0.5.0
+E.call = nil               -- the last call (F04 / F05): { kind = 'quali' | 'battle', now, next, lead, chase (local car indices), seq, at, countdownAt }
+E.autoCall = true          -- director: the pilots are called by themselves (qualifying order, arming a run)
+E.callSeq = 0
+E.liveProx = nil           -- F19: the chase pilot's own proximity, live: { key, d, contacts, at }
+E.votingSeen = {}          -- F11: ['<battle>#p<pair>'] = clock() when the voting was first seen here
+E.voteRemindAfter = 20     -- s
+E.lastPaths = nil          -- F12: the last measured run's lines: { key, lead = {…}, chase = {…}, at, leadName, chaseName }
+E.runStartSim = {}         -- F13: ['<battle>#<run>'] = sim time (s) when the run started (replay)
+E.onArmed = nil            -- F09 / F18: set by the app – function(info) when a run is armed (camera)
+E.season = { state = 'none' } -- F06: the championship standings read from the data sheet
 
 local app = nil
 local liveFn, voteFn, dedFn, measFn = nil, nil, nil, nil
+local callFn, proxFn = nil, nil
 local saveAt, savingRev, savedRev = nil, nil, 0
 local nextFetchAt, nextListAt = math.huge, math.huge
 local wantFetch = nil
@@ -3344,6 +3503,7 @@ function E.create(name)
     track = storage.trackKey(), layout = app and app.layout and app.layout.name or '',
     director = { name = ownName(), steamId = platform.steamID() },
     judgeCount = 2, judges = {}, phase = 'quali', discord = true,
+    season = '', round = '',            -- 0.5.0 (F06): championship name and round (points in the data sheet)
     quali = { from = now(), manual = {}, table = {} },
     current = nil, log = {},
   }
@@ -3451,6 +3611,27 @@ local function updateQuali()
     qualiSig = sig
     ev.quali.table = t
     if not first or #t > 0 then E.touch(nil) end
+  end
+  -- F04: the driver whose turn it is has done the counted runs → the next one is called
+  local q = ev.quali
+  if q.order and q.pos and q.order[q.pos] then
+    local name = q.order[q.pos]
+    for _, e in ipairs(t) do
+      if e.name == name then
+        local need = e.third and 3 or 2
+        if (e.runs or 0) >= need or e.status == 'out' then
+          if q.pos < #q.order then
+            q.pos = q.pos + 1
+            E.touch(string.format('kvalifikáció: %s végzett, most %s jön', name, tostring(q.order[q.pos])))
+          else
+            q.pos = #q.order + 1
+            E.touch(string.format('kvalifikáció: %s végzett – a sorrend végére értünk', name))
+          end
+          if E.autoCall then E.sendCall('quali') end
+        end
+        break
+      end
+    end
   end
 end
 
@@ -3593,7 +3774,18 @@ function E.arm()
   cur.armedAt, cur.startedAt = now(), nil
   E.tracker, E.trackKey = tr, b.id .. '#' .. cur.run
   E.touch(string.format('%d. futás élesítve: %s vezet', cur.run, side == 'a' and b.a or b.b))
+  E.armed({ key = E.trackKey, battle = b.id, run = cur.run, leadCar = tr.cars.lead, chaseCar = tr.cars.chase,
+    leadName = tr.cars.leadName, chaseName = tr.cars.chaseName })
+  if E.autoCall then E.sendCall('battle') end
   return true
+end
+
+-- A run was armed (here, or the director's live message): the judges' / broadcaster's camera (F09, F18).
+local lastArmedKey = nil
+function E.armed(info)
+  if not info or info.key == lastArmedKey then return end
+  lastArmedKey = info.key
+  if E.onArmed then pcall(E.onArmed, info) end
 end
 
 function E.disarm()
@@ -3697,6 +3889,7 @@ local function recordRun(summary)
   b.runs[#b.runs + 1] = run
   local pairRuns = E.pairRuns(b, run.pair)
   cur.state = #pairRuns >= 2 and 'voting' or 'review'
+  if cur.state == 'voting' then cur.votingAt = clock(); E.votingSeen[b.id .. '#p' .. run.pair] = clock() end
   E.tracker, E.trackKey = nil, nil
   E.touch(string.format('%d. futás kész (%s vezetett)%s', run.n, run.lead,
     cur.state == 'voting' and ' – szavazás' or ''))
@@ -3927,6 +4120,7 @@ local function dedLayout()
 end
 
 local lastLiveSent = -100
+local lastCallSent, lastProxSent = -100, -100
 function E.sendLive()
   if not liveFn or not E.isDirector() or not available() then return false end
   local ev = E.ev
@@ -3968,6 +4162,15 @@ function E.receiveLive(sender, msg)
     screen = screenNames[tonumber(msg.screen) or 0] or 'auto' }
   E.live = live
   if live.winner and live.battle ~= '' and not E.decidedAt[live.battle] then E.decidedAt[live.battle] = clock() end
+  if live.phase == 'voting' and live.battle ~= '' then
+    local vk = live.battle .. '#p' .. tostring(live.pair or 1)
+    E.votingSeen[vk] = E.votingSeen[vk] or clock()
+  end
+  if live.phase == 'armed' and live.leadSide and live.battle ~= '' then
+    E.armed({ key = live.battle .. '#' .. live.run, battle = live.battle, run = live.run,
+      leadCar = live.leadSide == 'a' and live.carA or live.carB, chaseCar = live.leadSide == 'a' and live.carB or live.carA,
+      leadName = live.leadSide == 'a' and live.a or live.b, chaseName = live.leadSide == 'a' and live.b or live.a })
+  end
   -- someone else directs now (took over): this PC follows
   if E.ev and E.ev.id == id and E.isDirector() and live.directorHash ~= E.nameHash(ownName()) then
     note('A versenyt most ' .. live.director .. ' vezeti.', 'warn')
@@ -4110,6 +4313,255 @@ function E.acceptsJudge(idx, name)
   return false
 end
 
+-- Qualifying order (0.5.0, F04) ------------------------------------------------------------------------------------
+-- The director draws the order of the qualifying (B01: the order changes, the 2 runs of a driver go one
+-- after the other). „Most / Készül” is shown on the broadcast and on the pilots' screen (call message);
+-- when the driver whose turn it is has done the counted runs (2, with a 3rd chance 3), the next one is
+-- called by itself. Candidates: the drivers on the server (not the judges / broadcaster) and anyone with a
+-- qualifying run.
+function E.qualiCandidates()
+  local ev = E.ev
+  if not ev then return {} end
+  local out, seen = {}, {}
+  local function add(n) if n and n ~= '' and n ~= '?' and not seen[n] then seen[n] = true; out[#out + 1] = n end end
+  local skip = {}
+  for _, j in ipairs(ev.judges or {}) do skip[j] = true end
+  for idx, p in pairs(app and app.netsync and app.netsync.peers or {}) do
+    local r = app.roles and app.roles.roleOf and app.roles.roleOf(p.steamId)
+    if r == 'judge' or r == 'streamer' or p.role == 'judge' or p.role == 'streamer' then skip[p.name or ''] = true end
+  end
+  local own = ownName()
+  if E.myRole() == 'judge' or E.myRole() == 'streamer' or E.isDirector() then skip[own] = true end
+  for _, e in ipairs(E.qualiTable()) do if not skip[e.name] then add(e.name) end end
+  for _, d in ipairs(E.qualiDrivers()) do if d.connected and not skip[d.name] then add(d.name) end end
+  return out
+end
+
+-- shuffle (rnd = optional function returning 0..1, for the tests)
+function E.drawOrder(rnd, names)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return false end
+  names = names or E.qualiCandidates()
+  if #names == 0 then return false, 'nincs pilóta a sorsoláshoz' end
+  local list = {}
+  for i, n in ipairs(names) do list[i] = n end
+  rnd = rnd or math.random
+  for i = #list, 2, -1 do
+    local j = math.floor(rnd() * i) + 1
+    if j > i then j = i end
+    list[i], list[j] = list[j], list[i]
+  end
+  ev.quali.order, ev.quali.pos = list, 1
+  E.touch('kvalifikációs sorrend kisorsolva: ' .. table.concat(list, ', '))
+  if E.autoCall then E.sendCall('quali') end
+  return true
+end
+
+function E.orderSet(pos)
+  local q = E.ev and E.ev.quali
+  if not q or not q.order or not E.isDirector() then return end
+  q.pos = math.max(1, math.min(#q.order + 1, pos))
+  E.touch(q.order[q.pos] and ('kvalifikáció: most ' .. q.order[q.pos] .. ' jön') or 'kvalifikáció: a sorrend végére értünk')
+  if E.autoCall then E.sendCall('quali') end
+end
+function E.orderMove(delta) local q = E.ev and E.ev.quali if q and q.pos then E.orderSet(q.pos + delta) end end
+function E.orderClear()
+  local q = E.ev and E.ev.quali
+  if not q or not E.isDirector() then return end
+  q.order, q.pos = nil, nil
+  E.touch('kvalifikációs sorrend törölve')
+  E.sendCall('none')
+end
+
+-- name now, name next (or nil)
+function E.orderNow()
+  local q = E.ev and E.ev.quali
+  if not q or not q.order or not q.pos then return nil, nil end
+  return q.order[q.pos], q.order[q.pos + 1]
+end
+
+-- Calls (0.5.0, F04 / F05) -----------------------------------------------------------------------------------------
+-- The director → everyone: whose turn it is (qualifying: now / next; battle: lead / chase), optionally with a
+-- 3-2-1 countdown. The pilots concerned get a big text on their screen (src/ui_call.lua); the broadcast shows
+-- „Most / Készül”. Sent when it changes and every 5 s (a PC that joins meanwhile gets it too); a countdown
+-- only with a new call (seq).
+local callKinds = { none = 0, quali = 1, battle = 2 }
+local callKindNames = { [0] = 'none', 'quali', 'battle' }
+local function callLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.call.v1'), eventId = S.string(24), seq = S.uint32(), kind = S.byte(),
+    nowCar = S.byte(), nextCar = S.byte(), leadCar = S.byte(), chaseCar = S.byte(), countdown = S.byte() }
+end
+local function proxLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.prox.v1'), eventId = S.string(24), battle = S.string(8), run = S.byte(), d = S.float(), contacts = S.byte() }
+end
+
+local function slot(idx) local s = idx and E.sessionOf(idx) return (s and s >= 0 and s < 255) and s or 255 end
+
+-- kind: 'quali' | 'battle' | 'none'; countdown: seconds (0 / nil = none)
+function E.sendCall(kind, countdown)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return false end
+  E.callSeq = (E.callSeq or 0) + 1
+  local c = { kind = kind, seq = E.callSeq, at = clock(), countdown = countdown or 0 }
+  if kind == 'quali' then
+    local now, nxt = E.orderNow()
+    c.nowName, c.nextName = now, nxt
+    c.now, c.next = E.carOf(now), E.carOf(nxt)
+  elseif kind == 'battle' then
+    local b, cur = E.current()
+    if not b then return false end
+    local side = (cur and cur.leadSide) or E.nextLead(b) or b.firstLead or 'a'
+    c.leadName, c.chaseName = side == 'a' and b.a or b.b, side == 'a' and b.b or b.a
+    c.lead, c.chase = E.carOf(c.leadName), E.carOf(c.chaseName)
+  end
+  if (countdown or 0) > 0 then c.countdownAt = clock() + countdown end
+  E.call = c
+  return E.resendCall()
+end
+
+function E.resendCall()
+  local c = E.call
+  if not c or not callFn or not available() or not E.isDirector() then return false end
+  lastCallSent = clock()
+  local msg = { eventId = E.ev.id, seq = c.seq or 0, kind = callKinds[c.kind] or 0,
+    nowCar = slot(c.now), nextCar = slot(c.next), leadCar = slot(c.lead), chaseCar = slot(c.chase),
+    countdown = (c.countdownAt and c.countdownAt > clock()) and math.max(1, math.ceil(c.countdownAt - clock())) or 0 }
+  local ok, r = pcall(callFn, msg)
+  return ok and r ~= false
+end
+
+function E.receiveCall(sender, msg)
+  if not msg or not sender or sender.index == 0 then return end
+  local kind = callKindNames[tonumber(msg.kind) or 0] or 'none'
+  local seq = tonumber(msg.seq) or 0
+  local prev = E.call
+  local function nameOf(i)
+    if not i then return nil end
+    local okN, n = pcall(ac.getDriverName, i)
+    return okN and n and tostring(n) or nil
+  end
+  local c = { kind = kind, seq = seq, at = (prev and prev.seq == seq) and prev.at or clock(), eventId = tostring(msg.eventId or ''),
+    now = E.localOf(msg.nowCar), next = E.localOf(msg.nextCar), lead = E.localOf(msg.leadCar), chase = E.localOf(msg.chaseCar) }
+  c.nowName, c.nextName, c.leadName, c.chaseName = nameOf(c.now), nameOf(c.next), nameOf(c.lead), nameOf(c.chase)
+  if prev and prev.seq == seq then
+    c.countdownAt = prev.countdownAt
+  elseif (tonumber(msg.countdown) or 0) > 0 then
+    c.countdownAt = clock() + tonumber(msg.countdown)
+  end
+  E.call = c
+end
+
+-- What the call means for this PC's own car (car 0): nil | 'now' | 'next' | 'lead' | 'chase'
+function E.callForMe()
+  local c = E.call
+  if not c or c.kind == 'none' then return nil end
+  if c.kind == 'quali' then
+    if c.now == 0 then return 'now' end
+    if c.next == 0 then return 'next' end
+  elseif c.kind == 'battle' then
+    if c.lead == 0 then return 'lead' end
+    if c.chase == 0 then return 'chase' end
+  end
+  return nil
+end
+
+-- F19: the chase pilot's PC sends its own proximity live; the others keep the last one
+function E.sendProx(key, d, contacts)
+  if not proxFn or not available() or d == nil then return false end
+  local battle, run = tostring(key or ''):match('^(.-)#(%d+)$')
+  if not battle then return false end
+  local ok, r = pcall(proxFn, { eventId = (E.live and E.live.eventId) or (E.ev and E.ev.id) or '', battle = battle, run = tonumber(run),
+    d = d, contacts = math.min(254, contacts or 0) })
+  return ok and r ~= false
+end
+
+function E.receiveProx(sender, msg)
+  if not msg or not sender or sender.index == 0 then return end
+  E.liveProx = { key = tostring(msg.battle or '') .. '#' .. tostring(msg.run or 0), d = tonumber(msg.d), contacts = tonumber(msg.contacts) or 0,
+    at = clock(), from = sender.index }
+end
+
+-- The live proximity for the broadcast: the chase's own one if fresh (1 s), else this PC's measurement.
+function E.proxNow()
+  local lp = E.liveProx
+  if lp and clock() - lp.at < 1 and lp.d then return lp.d, lp.contacts, 'chase' end
+  local lv = E.tracker and E.tracker:live() or nil
+  if lv then return lv.prox, lv.contacts, 'here' end
+  return nil, nil, nil
+end
+
+-- Votes (F11): which judges have not voted yet, and is it late (20 s after the voting started)?
+function E.voteMissing(b, pair)
+  local ev = E.ev
+  if not ev or not b then return {} end
+  local votes = (b.votes and b.votes['p' .. (pair or E.pairOf(b))]) or {}
+  local out = {}
+  for _, j in ipairs(ev.judges or {}) do if not votes[j] then out[#out + 1] = j end end
+  return out
+end
+function E.voteOverdue(b, pair)
+  if not b or b.winner then return false end
+  local since = E.votingSeen[b.id .. '#p' .. tostring(pair or E.pairOf(b))]
+  if not since then
+    local cur = E.ev and E.ev.current
+    if cur and cur.battle == b.id and cur.votingAt then since = cur.votingAt end
+  end
+  return since ~= nil and clock() - since >= E.voteRemindAfter
+end
+
+-- Championship (0.5.0, F06) ----------------------------------------------------------------------------------------
+-- A competition can belong to a championship (name + round). The data sheet adds up the points of the
+-- finished competitions of the same championship (src/… tools/gsheet_collector.gs: placing points + a small
+-- qualifying bonus) and sends the standings to Discord after every round; here it is read back.
+E.seasonPoints = { 100, 88, 81, 75, 69, 68, 67, 66, 50, 49, 48, 47, 46, 45, 44, 43,
+  32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17 }
+E.seasonQualiOnly = 10
+E.seasonQualiBonus = { 3, 2, 1 }
+
+function E.setSeason(name, round)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  name = tostring(name or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  round = tostring(round or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  if name == (ev.season or '') and round == (ev.round or '') then return end
+  ev.season, ev.round = name, round
+  E.touch(name ~= '' and string.format('bajnokság: %s%s', name, round ~= '' and (' · ' .. round) or '') or 'nem bajnoki verseny')
+end
+
+-- Points of one competition by the classification (the same rule as the data sheet uses).
+function E.pointsOf(standings, quali)
+  local pts = {}
+  local inBracket = {}
+  for _, e in ipairs(standings or {}) do
+    if not e.out and e.place then
+      local p = (e.stage == 'Kvalifikáció') and E.seasonQualiOnly or (E.seasonPoints[e.place] or E.seasonQualiOnly)
+      pts[e.name] = p
+      if e.stage ~= 'Kvalifikáció' then inBracket[e.name] = true end
+    end
+  end
+  for _, q in ipairs(quali or {}) do
+    if q.status == 'ok' and q.place and E.seasonQualiBonus[q.place] and pts[q.name] then pts[q.name] = pts[q.name] + E.seasonQualiBonus[q.place] end
+  end
+  return pts
+end
+
+function E.fetchSeason(name, cb)
+  if not name or name == '' then return end
+  if not (app and app.upload and app.upload.target():find('^https://')) then E.season = { state = 'off' } return end
+  if E.season.state == 'loading' then return end
+  E.season = { state = 'loading', name = name, at = clock() }
+  storage.fetchJSON(E.url('season', { name = name }), function(err, data)
+    if err or type(data) ~= 'table' or data.ok ~= true or type(data.rows) ~= 'table' then
+      E.season = { state = 'error', name = name, error = tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz'), at = clock() }
+    else
+      E.season = { state = 'ok', name = name, rows = data.rows, rounds = data.rounds or {}, at = clock() }
+    end
+    if cb then cb(E.season.state == 'ok') end
+  end)
+end
+
 -- Reading (other PCs) -------------------------------------------------------------------------------------------
 function E.url(action, params)
   local base = app and app.upload and app.upload.target() or ''
@@ -4162,11 +4614,23 @@ function E.update(dt)
   -- the tandem run being measured here
   if E.tracker and dt and dt > 0 then
     local ok, err = pcall(E.tracker.update, E.tracker, dt)
+    if ok and E.tracker and E.tracker.state == 'running' and E.trackKey and not E.runStartSim[E.trackKey] then
+      local okS, sim = pcall(ac.getSim)
+      E.runStartSim[E.trackKey] = (okS and sim and sim.time or 0) / 1000
+      E.lastPaths = nil -- the previous run's lines stay on the track until the next run starts (F12)
+    end
+    -- F19: the chase pilot's own PC sends its proximity live (4 per second) for the broadcast
+    if ok and E.tracker and E.trackMine == 'chase' and E.tracker.state == 'running' and t - lastProxSent >= 0.25 then
+      lastProxSent = t
+      E.sendProx(E.trackKey, E.tracker.prox and E.tracker.prox.now, #(E.tracker.contacts or {}))
+    end
     if not ok then
       note('Hiba a tandem mérésben: ' .. tostring(err), 'error')
       E.tracker, E.trackKey = nil, nil
     elseif E.tracker.state == 'done' then
       local s = E.tracker.summary
+      E.lastPaths = { key = E.trackKey, lead = E.tracker.path, chase = E.tracker.chasePath, at = clock(),
+        leadName = E.tracker.cars and E.tracker.cars.leadName, chaseName = E.tracker.cars and E.tracker.cars.chaseName }
       if E.isDirector() then
         recordRun(s)
       else
@@ -4185,6 +4649,8 @@ function E.update(dt)
     if saveAt and t >= saveAt and not savingRev then saveAt = nil; post() end
     -- the live state every 5 s (a PC that joined meanwhile gets it too)
     if t - lastLiveSent > 5 then E.sendLive() end
+    -- the call too (F04 / F05: a PC that joined meanwhile sees whose turn it is)
+    if E.call and t - lastCallSent > 5 then E.resendCall() end
   elseif E.involved() then
     if wantFetch and t >= nextFetchAt then
       local id = wantFetch
@@ -4226,6 +4692,10 @@ function E.init(a)
   if okD then dedFn = d end
   local okM, m = pcall(ac.OnlineEvent, measLayout(), wrap(E.receiveMeasure), namespace())
   if okM then measFn = m end
+  local okC, c = pcall(ac.OnlineEvent, callLayout(), wrap(E.receiveCall), namespace())
+  if okC then callFn = c end
+  local okP, pf = pcall(ac.OnlineEvent, proxLayout(), wrap(E.receiveProx), namespace())
+  if okP then proxFn = pf end
 end
 
 -- Text exports --------------------------------------------------------------------------------------------------
@@ -4258,6 +4728,9 @@ function E._reset()
   E.ev, E.tracker, E.trackKey, E.live = nil, nil, nil, nil
   E.localRuns, E.myVotes, E.messages = {}, {}, {}
   E.pending, E.decidedAt, E.trackMine = {}, {}, nil
+  E.call, E.liveProx, E.votingSeen, E.lastPaths, E.runStartSim, E.callSeq = nil, nil, {}, nil, {}, 0
+  E.season = { state = 'none' }
+  lastArmedKey, lastCallSent, lastProxSent = nil, -100, -100
   E.fetch = { state = 'none' }
   saveAt, savingRev, savedRev = nil, nil, 0
   nextFetchAt, nextListAt, wantFetch = math.huge, math.huge, nil
@@ -4952,6 +5425,28 @@ function layout.compile(l, cfg)
   return c
 end
 
+-- 0.5.0 (F02): fingerprint of what the scoring uses (zones, gates, tempo, weighting, accel/decel map) – the
+-- same layout gives the same number on every PC, whatever the key order or number format of its file.
+local function canon(v)
+  local t = type(v)
+  if t == 'number' then return string.format('%.3f', v) end
+  if t ~= 'table' then return tostring(v) end
+  local keys = {}
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local out = {}
+  for _, k in ipairs(keys) do out[#out + 1] = tostring(k) .. '=' .. canon(v[k]) end
+  return '{' .. table.concat(out, ',') .. '}'
+end
+function layout.contentHash(l)
+  if type(l) ~= 'table' then return 0 end
+  local s = canon({ zones = l.zones or {}, gates = l.gates or {}, tempoMin = l.tempoMin, tempoFull = l.tempoFull,
+    weighting = l.weighting, zonePoints = l.zonePoints, decel = l.decelMap and l.decelMap.segments or nil })
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+  return h
+end
+
 -- Stable short hash of a layout (to link recordings with the layout version they were judged with).
 function layout.hash(l, jsonText)
   local s = jsonText or ''
@@ -5085,6 +5580,8 @@ N.peers = {}         -- [carIndex] = { steamId, role, appVersion, name, at } fro
 N.helloSent = 0
 N.helloEvery = 120
 N.onRolePing = nil   -- set by src/roles.lua
+N.layouts = {}       -- 0.5.0 (F02): [carIndex] = { hash, name, at } – which layout each PC scores with
+N.ownLayout = nil    -- set by the app: function() → name, hash
 
 local function buildLayout()
   local S = ac.StructItem
@@ -5101,7 +5598,7 @@ local function buildLayout()
 end
 
 local sendFn = nil
-local helloFn, pingFn = nil, nil
+local helloFn, pingFn, layFn = nil, nil, nil
 local app = nil
 local helloAt = math.huge        -- clock() of the next hello (set by N.init)
 local lastAnswer = -100
@@ -5115,6 +5612,11 @@ end
 -- Copies a received message into a plain Lua table (the message object is reused by CSP).
 local function str(v) if v == nil then return '' end return tostring(v) end
 local function num(v) return tonumber(v) or 0 end
+local function clip(s, n)
+  s = tostring(s or '')
+  if #s <= n then return s end
+  return s:sub(1, n)
+end
 
 function N.receive(sender, msg)
   if not msg then return end
@@ -5170,6 +5672,39 @@ local function pingLayout()
   return { S.key('cht.driftjudge.role.v1'), steamId = S.string(20) }
 end
 
+local function layLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.lay.v1'), hash = S.uint32(), name = S.string(32) }
+end
+
+function N.receiveLayout(sender, msg)
+  if not msg then return end
+  local idx = sender and sender.index or -1
+  if idx <= 0 then return end
+  N.layouts[idx] = { hash = tonumber(msg.hash) or 0, name = tostring(msg.name or ''), at = clock() }
+end
+
+local lastLaySent, laySentHash = -100, nil
+local layDueAt = math.huge
+function N.sendLayout(force)
+  if not layFn or not N.ownLayout or not N.available() then return false end
+  local okL, name, hash = pcall(N.ownLayout)
+  if not okL then return false end
+  if not force and hash == laySentHash and clock() - lastLaySent < N.helloEvery then return false end
+  local ok, r = pcall(layFn, { hash = hash or 0, name = clip(name or '', 31) })
+  if ok and r ~= false then lastLaySent, laySentHash = clock(), hash return true end
+  return false
+end
+
+-- Another PC scores with another layout (or another version of it)? → { name, own } or nil
+function N.layoutMismatch(carIndex)
+  local l = N.layouts[carIndex]
+  if not l or not N.ownLayout or not N.peer(carIndex) then return nil end
+  local okL, name, hash = pcall(N.ownLayout)
+  if not okL or l.hash == hash then return nil end
+  return { name = l.name, own = name, theirs = l.hash, mine = hash }
+end
+
 function N.receiveHello(sender, msg)
   if not msg then return end
   local idx = sender and sender.index or -1
@@ -5183,6 +5718,7 @@ function N.receiveHello(sender, msg)
   if not known and clock() - lastAnswer > 10 then
     lastAnswer = clock()
     helloAt = math.min(helloAt, clock() + 1 + math.random() * 2)
+    layDueAt = math.min(layDueAt, clock() + 1 + math.random() * 2)
   end
 end
 
@@ -5191,7 +5727,7 @@ function N.sendHello()
   if not helloFn or not me or not N.available() then return false end
   local role = platform.serverRole() or ''
   local ok, r = pcall(helloFn, { steamId = me, role = role, appVersion = app and app.version or '' })
-  if ok and r ~= false then N.helloSent = N.helloSent + 1 return true end
+  if ok and r ~= false then N.helloSent = N.helloSent + 1; N.sendLayout(true) return true end
   if not ok then N.lastError = tostring(r) end
   return false
 end
@@ -5219,6 +5755,14 @@ function N.update()
     -- not sent (messages not ready yet, no Steam ID): try again in 10 s
     helloAt = t + (N.sendHello() and N.helloEvery or 10)
   end
+  -- the layout: a few seconds after joining, when someone joins, when it changed (loaded another one, or
+  -- edited; at most every 2 s) and every 2 minutes – also from the installed app (it has no Steam ID / hello)
+  if layFn and N.ownLayout and t - lastLaySent > 2 then
+    local okL, _, hash = pcall(N.ownLayout)
+    if t >= layDueAt or (okL and laySentHash ~= nil and hash ~= laySentHash) or (laySentHash ~= nil and t - lastLaySent > N.helloEvery) then
+      if N.sendLayout(true) then layDueAt = math.huge else layDueAt = t + 10 end
+    end
+  end
 end
 
 function N.init(appRef)
@@ -5235,6 +5779,11 @@ function N.init(appRef)
     if not okR then N.lastError = tostring(err) end
   end, namespace())
   if okH then helloFn = h; helloAt = clock() + 5 end
+  local okY, ly = pcall(ac.OnlineEvent, layLayout(), function(sender, msg)
+    local okR, err = pcall(N.receiveLayout, sender, msg)
+    if not okR then N.lastError = tostring(err) end
+  end, namespace())
+  if okY then layFn = ly; layDueAt = clock() + 5 end
   local okP, pf = pcall(ac.OnlineEvent, pingLayout(), function(sender, msg)
     if msg and N.onRolePing then pcall(N.onRolePing, tostring(msg.steamId or '')) end
   end, namespace())
@@ -5247,15 +5796,10 @@ function N.init(appRef)
     end)
   end
   if callable(ac.onClientDisconnected) then
-    pcall(ac.onClientDisconnected, function(carIndex) N.peers[carIndex] = nil end)
+    pcall(ac.onClientDisconnected, function(carIndex) N.peers[carIndex] = nil; N.layouts[carIndex] = nil end)
   end
 end
 
-local function clip(s, n)
-  s = tostring(s or '')
-  if #s <= n then return s end
-  return s:sub(1, n)
-end
 
 -- Sends a finished run (result table of the judge). Returns true if it went out.
 function N.sendRun(res, layoutName, appVersion)
@@ -9815,6 +10359,7 @@ function T:resetStats()
   self.angle = { diffSum = 0, time = 0, within = 0 }
   self.line = { sum = 0, time = 0 }
   self.path = {}
+  self.chasePath = {}       -- 0.5.0 (F12): both cars' lines for the judges (3D, after the run)
   self.pass = nil
   self.passTime = 0
   self.stop = { lead = 0, chase = 0 }
@@ -9882,8 +10427,13 @@ function T:update(dt, getCar)
   -- lead's path (for the chase's line) and a short history of the lead (for contacts)
   local lp = self.path[#self.path]
   if not lp or geom.dist(lp.x, lp.z, L.px, L.pz) >= 0.5 then
-    self.path[#self.path + 1] = { x = L.px, z = L.pz, t = self.t }
+    self.path[#self.path + 1] = { x = L.px, y = L.py, z = L.pz, t = self.t, a = al }
     if #self.path > 4000 then table.remove(self.path, 1) end
+  end
+  local cp = self.chasePath[#self.chasePath]
+  if not cp or geom.dist(cp.x, cp.z, C.px, C.pz) >= 0.5 then
+    self.chasePath[#self.chasePath + 1] = { x = C.px, y = C.py, z = C.pz, t = self.t }
+    if #self.chasePath > 4000 then table.remove(self.chasePath, 1) end
   end
   self.hist[#self.hist + 1] = { t = self.t, spd = L.spd or 0, angle = al, faults = faultCount(jl), brake = L.brake or 0, hb = L.hb or 0 }
   while #self.hist > 0 and self.t - self.hist[1].t > 1.5 do table.remove(self.hist, 1) end
@@ -11216,6 +11766,153 @@ end
 return B
 end
 
+__modules['src/ui_call'] = function(...)
+-- CHT Drift Judge – big texts on the pilot's own screen (0.5.0), drawn over the game:
+--   F04 / F05  the race director's call: „TE JÖSSZ” (qualifying) / „TE JÖSSZ – LEAD / CHASE” (battle),
+--              „KÉSZÜLJ – te következel”, and the 3-2-1 countdown with „RAJT!”;
+--   F08        after the own run: „ÉRVÉNYES FUTÁS” or „NULLÁS KÖR – reason” – also when the points are hidden
+--              from the pilots (pilotScores = 0: no number, only valid / zero);
+--   F29        „ÚJ EGYÉNI CSÚCS!” when the run beats the pilot's own best on this track / layout (only where the
+--              points can be seen).
+-- Online: a transparent window over the whole screen (no inputs); installed app: ui.onUIFinale (or the HUD
+-- window with a full-screen clip rect).
+
+local U = require('src/ui_common')
+local platform = require('src/platform')
+
+local C = {}
+C.bannerSeconds = 8
+C.verdictSeconds = 6
+C.clockFn = nil
+local function clock() return (C.clockFn or os.clock)() end
+
+C.verdict = nil      -- { zero, reason, final, at, pb, prevBest }
+
+-- The own run finished (app: onEvent runFinished for car 0).
+function C.noteOwnRun(app, res)
+  if type(res) ~= 'table' then return end
+  local v = { zero = res.zeroRun == true, reason = table.concat(res.zeroReasons or {}, ', '), final = res.final or 0, at = clock() }
+  -- F29: personal best on this track / layout (kept in the settings)
+  local ui_ = app.settings.ui
+  if type(ui_.personalBest) ~= 'table' then ui_.personalBest = {} end
+  local key = tostring(app.trackKey and app.trackKey() or '') .. '|' .. tostring(app.layout and app.layout.name or '')
+  local pb = ui_.personalBest[key]
+  if not v.zero and (res.final or 0) > 0 then
+    if type(pb) == 'table' and (tonumber(pb.final) or 0) > 0 then
+      if res.final > (tonumber(pb.final) or 0) + 1e-6 then
+        v.pb, v.prevBest = true, tonumber(pb.final)
+      end
+    end
+    if type(pb) ~= 'table' or res.final > (tonumber(pb.final) or 0) then
+      ui_.personalBest[key] = { final = res.final, time = app.nowText and app.nowText() or '' }
+      if app.saveSoon then app.saveSoon() end
+    end
+  end
+  C.verdict = v
+end
+
+function C.personalBest(app)
+  local ui_ = app.settings.ui
+  local key = tostring(app.trackKey and app.trackKey() or '') .. '|' .. tostring(app.layout and app.layout.name or '')
+  local pb = type(ui_.personalBest) == 'table' and ui_.personalBest[key] or nil
+  return type(pb) == 'table' and tonumber(pb.final) or nil
+end
+
+-- What to show now: list of { text, size, color, sub } from the top centre, or nil.
+function C.lines(app)
+  local E = app.event
+  local out = {}
+  local t = clock()
+  local Ecl = E and (E.clockFn or os.clock)() or t
+  local c = E and E.call
+  local me = E and E.callForMe and E.callForMe() or nil
+  -- countdown (both pilots of the battle, or the one called in the qualifying)
+  if c and c.countdownAt and me and me ~= 'next' then
+    local left = c.countdownAt - Ecl
+    if left > 0 then
+      out[#out + 1] = { text = tostring(math.ceil(left)), size = 120, color = U.col.yellow, center = true }
+      return out
+    elseif left > -1.5 then
+      out[#out + 1] = { text = 'RAJT!', size = 96, color = U.col.green, center = true }
+      return out
+    end
+  end
+  if me then
+    local fresh = c.at and (Ecl - c.at) < C.bannerSeconds
+    local big = fresh and 64 or 24
+    if me == 'now' then
+      out[#out + 1] = { text = 'TE JÖSSZ!', size = big, color = U.col.green, sub = fresh and 'Kvalifikáció – a versenyigazgató hív a rajthoz' or 'kvalifikáció' }
+    elseif me == 'lead' then
+      out[#out + 1] = { text = 'TE JÖSSZ – LEAD', size = big, color = rgbm(0.3, 0.85, 1.0, 1), sub = fresh and ('Chase: ' .. tostring(c.chaseName or '?')) or nil }
+    elseif me == 'chase' then
+      out[#out + 1] = { text = 'TE JÖSSZ – CHASE', size = big, color = rgbm(0.75, 0.5, 1.0, 1), sub = fresh and ('Lead: ' .. tostring(c.leadName or '?')) or nil }
+    elseif me == 'next' then
+      out[#out + 1] = { text = 'KÉSZÜLJ – te következel', size = fresh and 40 or 20, color = U.col.yellow, sub = fresh and ('Most: ' .. tostring(c.nowName or '?')) or nil }
+    end
+  end
+  -- the own run's verdict
+  local v = C.verdict
+  if v and t - v.at < C.verdictSeconds then
+    local scores = platform.canSeeScores()
+    if v.zero then
+      out[#out + 1] = { text = 'NULLÁS KÖR', size = 52, color = U.col.red, sub = v.reason ~= '' and v.reason or nil }
+    elseif v.pb and scores then
+      out[#out + 1] = { text = 'ÚJ EGYÉNI CSÚCS!', size = 52, color = U.col.green,
+        sub = string.format('%s pont (eddigi legjobb: %s)', U.t1(v.final), U.t1(v.prevBest)) }
+    elseif not scores then
+      out[#out + 1] = { text = 'ÉRVÉNYES FUTÁS', size = 44, color = U.col.green, sub = 'a pontot a bírók látják' }
+    end
+  end
+  if #out == 0 then return nil end
+  return out
+end
+
+local function draw(app, o, sw, sh)
+  local lines = C.lines(app)
+  if not lines then return end
+  local k = math.min(sw / 1920, sh / 1080)
+  local y = sh * 0.16
+  for _, l in ipairs(lines) do
+    local size = l.size * k
+    local m = U.measure(l.text, size, true)
+    if l.center then y = sh * 0.36 end
+    local x = o.x + (sw - m.x) / 2
+    local padX, padY = 24 * k, 10 * k
+    local subM = l.sub and U.measure(l.sub, 20 * k, false) or nil
+    local w = math.max(m.x, subM and subM.x or 0) + padX * 2
+    local h = m.y + padY * 2 + (subM and (subM.y + 4 * k) or 0)
+    local bx = o.x + (sw - w) / 2
+    ui.drawRectFilled(vec2(bx, o.y + y), vec2(bx + w, o.y + y + h), rgbm(0.03, 0.035, 0.05, 0.78), 10 * k)
+    ui.drawRect(vec2(bx, o.y + y), vec2(bx + w, o.y + y + h), l.color, 10 * k, nil, 2)
+    U.drawText(l.text, size, vec2(x, o.y + y + padY), l.color, true)
+    if subM then U.drawText(l.sub, 20 * k, vec2(o.x + (sw - subM.x) / 2, o.y + y + padY + m.y + 4 * k), U.col.text, false) end
+    y = y + h + 12 * k
+  end
+end
+C.draw = draw
+
+function C.active(app) return C.lines(app) ~= nil end
+
+-- Online: a window over the whole screen without inputs (clicks go to the game).
+function C.drawOnline(app, sw, sh)
+  if not C.active(app) then return end
+  ui.transparentWindow('chtCallOverlay', vec2(0, 0), vec2(sw, sh), false, false, function()
+    draw(app, vec2(0, 0), sw, sh)
+  end)
+end
+
+-- Installed app: inside a window (the HUD), drawn over the whole screen.
+function C.drawInWindow(app, sw, sh)
+  if not C.active(app) then return end
+  local wp = ui.windowPos()
+  local pushed = pcall(ui.pushClipRectFullScreen)
+  draw(app, vec2(-(wp and wp.x or 0), -(wp and wp.y or 0)), sw, sh)
+  if pushed then pcall(ui.popClipRect) end
+end
+
+return C
+end
+
 __modules['src/ui_common'] = function(...)
 -- CHT Drift Judge – shared UI helpers (CSP only).
 
@@ -12123,6 +12820,7 @@ local U = require('src/ui_common')
 local platform = require('src/platform')
 local bracket = require('src/bracket')
 local decelmap = require('src/decelmap')
+local checklist = require('src/checklist')
 
 local V = {}
 
@@ -12130,6 +12828,25 @@ local view = nil              -- 'quali' | 'bracket' | 'battle' | 'log' (nil = b
 local newName = 'CHT verseny'
 local dedDraft = {}
 local showSettings = false
+local showCheck = nil         -- nil = open while something is missing
+local seasonDraft, roundDraft = nil, nil
+
+-- F10: common reasons of a deduction as buttons (they go into the note; the points are still the judge's)
+V.dedReasons = { 'korai szögvesztés', 'vonal', 'lassítás a zöldben', 'késői indítás', 'kontakt', 'túl messze (chase)', 'korrekció', 'pályaelhagyás' }
+function V.addReason(noteText, reason)
+  noteText = tostring(noteText or '')
+  if noteText:find(reason, 1, true) then return noteText end
+  return noteText == '' and reason or (noteText .. ', ' .. reason)
+end
+local function reasonButtons(id, noteText)
+  local changed = nil
+  for i, r in ipairs(V.dedReasons) do
+    if i > 1 then ui.sameLine(0, 4) end
+    if U.button(r .. '##rsn_' .. id .. i, 0, false, 'A megjegyzéshez adja (a levonás pontját továbbra is te írod be).') then changed = V.addReason(changed or noteText, r) end
+  end
+  return changed
+end
+V.reasonButtons = reasonButtons
 
 local function t1(v) if v == nil then return '–' end return U.t1(v) end
 local function pct(v) if v == nil then return '–' end return string.format('%.0f%%', v * 100) end
@@ -12247,10 +12964,63 @@ local function settingsPanel(app, E)
     E.setDiscord(not dc)
   end
   ui.offsetCursorY(4)
+  -- championship (F06)
+  seasonDraft = seasonDraft or ev.season or ''
+  roundDraft = roundDraft or ev.round or ''
+  U.text('Bajnokság:', 12, U.col.dim)
+  ui.sameLine(110)
+  ui.setNextItemWidth(220)
+  local st = ui.inputText('##evSeason', seasonDraft)
+  if type(st) == 'string' then seasonDraft = st end
+  U.tip('A bajnokság neve (pl. „CHT Bajnokság 2026”). Az azonos nevű, befejezett versenyek pontjai összeadódnak; az állás a Bajnokság nézetben és Discordon. Üres = nem bajnoki verseny.')
+  ui.sameLine(0, 6)
+  ui.setNextItemWidth(130)
+  local rt = ui.inputText('##evRound', roundDraft)
+  if type(rt) == 'string' then roundDraft = rt end
+  U.tip('A forduló neve (pl. „1. forduló”).')
+  ui.sameLine(0, 6)
+  if U.button('Mentés##evSeasonSave', 0, seasonDraft == (ev.season or '') and roundDraft == (ev.round or ''), 'A bajnokság és a forduló mentése ehhez a versenyhez.') then
+    E.setSeason(seasonDraft, roundDraft)
+  end
+  U.text(string.format('Pontok: 1. %d · 2. %d · 3. %d · 4. %d · 5–8. %d–%d · 9–16. %d–%d · 17–32. %d–%d · csak kvali %d · kvali 1–3. +%d/+%d/+%d',
+    E.seasonPoints[1], E.seasonPoints[2], E.seasonPoints[3], E.seasonPoints[4], E.seasonPoints[5], E.seasonPoints[8], E.seasonPoints[9], E.seasonPoints[16],
+    E.seasonPoints[17], E.seasonPoints[32], E.seasonQualiOnly, E.seasonQualiBonus[1], E.seasonQualiBonus[2], E.seasonQualiBonus[3]), 11, U.col.dim)
+  ui.offsetCursorY(4)
+  local ac_ = E.autoCall
+  if U.button((ac_ and '● ' or '○ ') .. 'Hívás magától##evAutoCall', 0, false,
+    'A pilóták képernyőjén magától megjelenik, ha ők jönnek: kvalifikációban a sorrend szerint (Most / Készül), csatában élesítéskor (Lead / Chase).') then
+    E.autoCall = not ac_
+    app.settings.ui.eventAutoCall = E.autoCall
+    if app.saveSoon then app.saveSoon() end
+  end
+  ui.offsetCursorY(4)
   if U.button('Verseny bezárása ezen a gépen##evClose', 0, false, 'A verseny ezen a gépen elmentve megmarad (Verseny fül → Korábbi versenyek → Megnyitás); a többi gép a legutóbbi állapotot látja.') then
     E.ev = nil
   end
 end
+
+-- Before the competition (F01): what is ready and what is missing.
+local function checkPanel(app, E)
+  local items = checklist.items(app)
+  local level, bad = checklist.summary(items)
+  local open = showCheck
+  if open == nil then open = bad > 0 end
+  if U.button(string.format('%s Ellenőrzés a verseny előtt: %s##evCheck', open and '▾' or '▸', bad == 0 and 'minden rendben' or (bad .. ' hiányzik')), 0, false,
+    'Üzenetek, pályaterv, programverzió, bírók, közvetítő, szerverbeállítások (pilotScores, REQUIRED), Discord, bajnokság.') then
+    showCheck = not open
+  end
+  if not open then return end
+  ui.offsetCursorX(12)
+  ui.beginGroup()
+  for _, it in ipairs(items) do
+    U.text(it.ok == true and '✓' or (it.ok == false and '✗' or '·'), 13, it.ok == true and U.col.green or (it.ok == false and U.col.red or U.col.dim), true)
+    ui.sameLine(24)
+    U.text(it.text, 12, it.ok == false and U.col.orange or U.col.text)
+    if it.tip then U.tip(it.tip) end
+  end
+  ui.endGroup()
+end
+V.checkPanel = checkPanel
 
 local function header(app, E, ev)
   local director = E.isDirector()
@@ -12302,12 +13072,16 @@ local function header(app, E, ev)
     settingsPanel(app, E)
     ui.endGroup()
   end
+  if director then checkPanel(app, E) end
   ui.offsetCursorY(4)
   local v = view or (ev.phase == 'quali' and 'quali' or 'battle')
   tabButton('quali', 'Kvalifikáció', v == 'quali', 'A kvalifikáció rangsora (C13), 3. esély, kivétel, a tábla összeállítása.')
   tabButton('bracket', 'Tábla', v == 'bracket', 'A Top 32 / 16 / 8 tábla.')
   tabButton('battle', 'Csata', v == 'battle', 'Az aktuális tandem csata: élesítés, mérés, levonás, szavazás.')
   tabButton('standings', ev.phase == 'done' and 'Végeredmény' or 'Állás', v == 'standings', 'Ki hányadik (a győztes, a döntős, aztán körönként a kiesők a kvalifikációs helyük szerint), másolható Discordra.')
+  if (ev.season or '') ~= '' then
+    tabButton('season', 'Bajnokság', v == 'season', 'A bajnokság állása (' .. tostring(ev.season) .. ') a közös adattáblázatból: a befejezett fordulók pontjai összeadva.')
+  end
   tabButton('log', 'Napló', v == 'log', 'Minden döntés és változás időrendben.')
   ui.dummy(vec2(0, 0))
   ui.separator()
@@ -12336,6 +13110,7 @@ local function qualiView(app, E, ev)
     U.text(string.format('A kvalifikáció lezárva (%s – %s). A tábla ebből a rangsorból készült.', tostring(ev.quali.from or ''), tostring(ev.quali.to or '')), 12, U.col.dim)
   end
   U.text(string.format('%d továbbjutó · rangsor: legjobb futás → második → a legjobb Line / Angle / Stílus pontja → a másodiké (C13).', nOk), 12, U.col.dim)
+  if ev.phase == 'quali' then V.orderPanel(app, E, ev) end
   -- table
   local y0 = ui.getCursorY()
   local cols = { 0, 42, 230, 310, 390, 600, 660 }
@@ -12503,6 +13278,9 @@ local function deductionPanel(app, E, b, run, target)
   local t = ui.inputText('##evDedN_' .. key, dd.note)
   if type(t) == 'string' then dd.note = t end
   U.tip('Megjegyzés (pl. „kontakt a 2. zónában”, „lassú indítás”).')
+  ui.offsetCursorX(70)
+  local nr = reasonButtons('ev' .. key, dd.note)
+  if nr then dd.note = nr end
   ui.sameLine(0, 6)
   if U.button('Mentés##evDedS_' .. key, 0, false, 'A levonás / megjegyzés a versenyhez kerül (a versenyigazgató gépére megy). 0 pont és üres szöveg = törlés.') then
     local ok = E.sendDeduction(b.id, run.n, target, dd.amount, dd.note)
@@ -12607,6 +13385,13 @@ local function votePanel(app, E, ev, b, live)
     end
   else
     for j in pairs(votes) do U.text('  ' .. j .. ': szavazott', 12, U.col.dim) end
+    -- F11: who has not voted yet (orange after 20 s)
+    local missing = E.voteMissing(b, pair)
+    if complete and #missing > 0 then
+      local late = E.voteOverdue(b, pair)
+      U.text('  Még nem szavazott: ' .. table.concat(missing, ', '), 12, late and U.col.orange or U.col.dim, late)
+      if late then U.tip(string.format('A szavazás %d másodperce tart. A bíró gépén villog a szavazás gomb; ha szóban mondja, alább beírhatod helyette.', E.voteRemindAfter)) end
+    end
   end
   if b.winner then
     if director then
@@ -12620,6 +13405,12 @@ local function votePanel(app, E, ev, b, live)
   -- own vote
   if E.isJudge() then
     local mine = E.myVotes[b.id .. '#p' .. pair]
+    -- F11: blinks when the voting has been waiting for 20 s and this judge has not voted
+    if complete and not mine and E.voteOverdue(b, pair) then
+      local blink = math.floor(os.clock() * 2) % 2 == 0
+      U.text('SZAVAZZ!', 15, blink and U.col.orange or U.col.yellow, true)
+      ui.sameLine(0, 8)
+    end
     U.text('Szavazatod:', 12, U.col.dim)
     ui.sameLine(90)
     for _, opt in ipairs({ { 'a', (b.a or 'A') .. ' nyert' }, { 'b', (b.b or 'B') .. ' nyert' }, { 'omt', 'One More Time' } }) do
@@ -12718,6 +13509,17 @@ local function battleView(app, E, ev)
       ui.sameLine(0, 6)
       if U.button('Utolsó futás törlése (újrafutás)##evDelRun', 0, false, 'Rossz rajt, technikai hiba: az utolsó futás törlődik, és újra lehet futni.') then E.deleteLastRun() end
     end
+    -- F05: call the two pilots to the start (big text on their screen), optionally with a countdown
+    if nextSide or E.tracker then
+      if U.button('Hívás a rajthoz##evCall', 0, false, 'A két pilóta képernyőjén nagy felirat: „TE JÖSSZ – LEAD / CHASE”. Élesítéskor magától is megy (ha a „Hívás magától” be van kapcsolva).') then
+        E.sendCall('battle')
+        if app.status then app.status('Hívás elküldve a két pilótának.', U.col.green) end
+      end
+      ui.sameLine(0, 6)
+      if U.button('3-2-1 visszaszámlálás##evCount', 0, false, 'A két pilóta képernyőjén 3-2-1, aztán „RAJT!”.') then
+        E.sendCall('battle', 3)
+      end
+    end
   end
   -- camera: judge 1 follows the lead, judge 2 the chase (A13); the broadcaster either
   if callable(ac.focusCar) then
@@ -12732,6 +13534,38 @@ local function battleView(app, E, ev)
       ui.sameLine(0, 6)
       if U.button(string.format('%s (%s)##evCam_%s', tostring(b[side]), side == leadSide and 'lead' or 'chase', side), 0, idx == nil,
         'A kamera erre az autóra vált (A13: az 1. bíró a leadet, a 2. a chase-t nézi).') then pcall(ac.focusCar, idx) end
+    end
+    -- F09 / F18: the camera switches by itself when a run is armed
+    local auto = app.settings.ui.autoCamera ~= false
+    ui.sameLine(0, 12)
+    if U.button((auto and '● ' or '○ ') .. 'Kamera magától##evAutoCam', 0, false,
+      'Élesítéskor a kamera magától vált: az 1. bíró a leadre, a 2. a chase-re (A13), a közvetítő a leadre. Kikapcsolva csak a gombokkal.') then
+      app.settings.ui.autoCamera = not auto
+      if app.saveSoon then app.saveSoon() end
+    end
+    if app.cameraRoleText then ui.sameLine(0, 8); U.text(app.cameraRoleText(), 11, U.col.dim) end
+  end
+  -- F12: both cars' lines on the track after the run; F13: replay from the start of the run
+  if E.lastPaths or E.isJudge() then
+    local on = app.settings.ui.battleLines ~= false
+    if U.button((on and '● ' or '○ ') .. 'Nyomvonalak a pályán##evLines', 0, false,
+      'A legutóbbi mért futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő élesítésig – látszik, követte-e a chase a lead vonalát.') then
+      app.settings.ui.battleLines = not on
+      if app.saveSoon then app.saveSoon() end
+    end
+    if E.lastPaths then ui.sameLine(0, 6); U.text(string.format('(%s · %s)', tostring(E.lastPaths.leadName or 'lead'), tostring(E.lastPaths.chaseName or 'chase')), 11, U.col.dim) end
+    ui.sameLine(0, 12)
+    local canReplay = app.replayAvailable and app.replayAvailable()
+    local key = (live and live.battle == b.id and (b.id .. '#' .. tostring(live.run))) or (cur and (b.id .. '#' .. tostring(cur.run))) or nil
+    if U.button('Visszajátszás (a futás eleje)##evReplay', 0, not canReplay,
+      canReplay and 'Az AC visszajátszása a futás elejére ugrik (a futás kezdete óta eltelt idővel visszatekerve). Kilépés: a visszajátszásból ugyanígy, vagy a gombbal.'
+      or 'Csak a telepített appban működik: a CSP az online scriptnek nem engedi a visszajátszás vezérlését.') then
+      local ok, err = app.replayRun(key)
+      if app.status then app.status(ok and 'Visszajátszás: a futás eleje.' or ('A visszajátszás nem indult: ' .. tostring(err)), ok and U.col.green or U.col.orange) end
+    end
+    if canReplay and app.inReplay and app.inReplay() then
+      ui.sameLine(0, 6)
+      if U.button('Vissza élőbe##evReplayOff', 0, false, 'Kilépés a visszajátszásból.') then app.replayStop() end
     end
   end
   ui.separator()
@@ -12789,7 +13623,83 @@ local function standingsView(app, E, ev)
     ui.sameLine(280)
     U.text(e.out and tostring(e.why or 'kiesett a kvalifikációban') or tostring(e.stage), 12, e.place == 1 and U.col.green or U.col.dim)
     if e.quali and e.stage ~= 'Kvalifikáció' then ui.sameLine(440); U.text(string.format('kvali %d.', e.quali), 12, U.col.dim) end
-    if e.best then ui.sameLine(440); U.text(string.format('legjobb %.1f', e.best), 12, U.col.dim) end
+    if e.best then ui.sameLine(440); U.text('legjobb ' .. U.t1(e.best), 12, U.col.dim) end
+  end
+end
+
+-- Qualifying order (F04): draw, now / next, call.
+function V.orderPanel(app, E, ev)
+  local director = E.isDirector()
+  local q = ev.quali or {}
+  ui.offsetCursorY(4)
+  if q.order then
+    local now, nxt = E.orderNow()
+    U.text('Sorrend:', 13, U.col.text, true)
+    ui.sameLine(0, 8)
+    U.text(now and ('MOST: ' .. now) or 'a sorrend végére értünk', 14, now and U.col.green or U.col.dim, true)
+    if nxt then ui.sameLine(0, 14); U.text('KÉSZÜL: ' .. nxt, 13, U.col.yellow, true) end
+    if director then
+      ui.sameLine(0, 14)
+      if U.button('◀##evOrdPrev', 26, (q.pos or 1) <= 1, 'Vissza az előzőre.') then E.orderMove(-1) end
+      ui.sameLine(0, 4)
+      if U.button('▶##evOrdNext', 26, (q.pos or 1) > #q.order, 'A következő pilóta jön (magától is lép, ha a mostani lefutotta a köreit).') then E.orderMove(1) end
+      ui.sameLine(0, 8)
+      if U.button('Hívás##evOrdCall', 0, now == nil, 'A mostani pilóta képernyőjén „TE JÖSSZ”, a következőén „KÉSZÜLJ”.') then
+        E.sendCall('quali')
+        if app.status then app.status('Hívás elküldve: ' .. tostring(now), U.col.green) end
+      end
+    end
+    -- the whole order in one line (who is done, who is now)
+    local parts = {}
+    for i, n in ipairs(q.order) do
+      parts[#parts + 1] = (i == q.pos and '▶ ' or '') .. i .. '. ' .. n
+    end
+    U.wrapped(table.concat(parts, '   '), 12, U.col.dim)
+    if director then
+      for i, n in ipairs(q.order) do
+        if i > 1 then ui.sameLine(0, 4) end
+        if i > 24 then break end
+        if U.button(tostring(i) .. '##evOrdSet' .. i, 24, false, n .. ' jöjjön most.') then E.orderSet(i) end
+      end
+      if U.button('Új sorsolás##evOrdRedo', 0, false, 'Új sorrend (a mostani pilótáktól).') then E.drawOrder() end
+      ui.sameLine(0, 6)
+      if U.button('Sorrend törlése##evOrdClear', 0, false, 'Nincs sorrend: mindenki akkor fut, amikor akar.') then E.orderClear() end
+    end
+  elseif director then
+    if U.button('Kvali-sorrend sorsolása##evOrdDraw', 0, false,
+      'Kisorsolja a kvalifikáció sorrendjét a fent lévő pilótákból (a bírók és a közvetítő nélkül). A közvetítésen és a pilóták képernyőjén „Most / Készül”; aki lefutotta a köreit (2, 3. eséllyel 3), után magától jön a következő.') then
+      local ok, err = E.drawOrder()
+      if not ok and app.status then app.status('Nem sikerült: ' .. tostring(err), U.col.orange) end
+    end
+    ui.sameLine(0, 8)
+    U.text('(nincs sorrend: mindenki akkor fut, amikor akar)', 12, U.col.dim)
+  end
+end
+
+-- Championship (F06): the standings from the data sheet.
+local function seasonView(app, E, ev)
+  local S = E.season
+  if (S.name ~= ev.season or S.state == 'none') and S.state ~= 'loading' then E.fetchSeason(ev.season) end
+  U.text('Bajnokság: ' .. tostring(ev.season) .. ((ev.round or '') ~= '' and (' · most: ' .. ev.round) or ''), 15, U.col.text, true)
+  ui.sameLine(0, 12)
+  if U.button('Frissítés##evSeasonR', 0, S.state == 'loading', 'Újra lekéri az állást a közös adattáblázatból.') then E.season.state = 'none'; E.fetchSeason(ev.season) end
+  U.text('A befejezett, azonos nevű versenyek pontjai összeadva (a helyezés pontja + kvali-bónusz). A mostani verseny a befejezése után számít.', 12, U.col.dim)
+  if S.state == 'loading' then U.text('Betöltés…', 12, U.col.dim) return end
+  if S.state == 'error' then U.text('Nem sikerült lekérni: ' .. tostring(S.error), 12, U.col.orange) return end
+  if S.state == 'off' then U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim) return end
+  local rows = S.rows or {}
+  if #rows == 0 then U.text('Még nincs befejezett forduló ebben a bajnokságban.', 12, U.col.dim) return end
+  U.text(string.format('%d forduló: %s', #(S.rounds or {}), table.concat(S.rounds or {}, ', ')), 12, U.col.dim)
+  for i, r in ipairs(rows) do
+    U.text(string.format('%d.', r.place or i), 14, i == 1 and U.col.orange or U.col.text, i <= 3)
+    ui.sameLine(44); ui.text(tostring(r.name))
+    ui.sameLine(260); U.text(string.format('%d pont', tonumber(r.points) or 0), 14, U.col.green, true)
+    ui.sameLine(360); U.text(string.format('%d forduló · győzelem %d · legjobb hely %s', tonumber(r.rounds) or 0, tonumber(r.wins) or 0, tostring(r.bestPlace or '–')), 12, U.col.dim)
+  end
+  if U.button('Másolás (Discord / Facebook)##evSeasonCopy', 0, false, 'A bajnokság állása szövegként a vágólapra.') then
+    local lines = { 'Bajnokság: ' .. tostring(ev.season) }
+    for i, r in ipairs(rows) do lines[#lines + 1] = string.format('%d. %s – %d pont', r.place or i, tostring(r.name), tonumber(r.points) or 0) end
+    copy(app, table.concat(lines, '\n'), 'A bajnokság állása')
   end
 end
 
@@ -12816,6 +13726,7 @@ function V.drawTab(app)
     elseif v == 'bracket' then bracketView(app, E, ev)
     elseif v == 'battle' then battleView(app, E, ev)
     elseif v == 'standings' then standingsView(app, E, ev)
+    elseif v == 'season' then seasonView(app, E, ev)
     else logView(app, E, ev) end
   end)
 end
@@ -12888,7 +13799,7 @@ end
 
 -- Modules that show points are hidden on an online pilot PC when the server keeps the points for the
 -- judges (pilotScores = 0 in the server's [SCRIPT_…] section).
-local scoreModules = { last = true, summary = true }
+local scoreModules = { summary = true } -- 0.5.0 (F08): „Utolsó” stays – without points it shows valid / zero
 function Live.hudEnabled(app, key)
   if scoreModules[key] and not platform.canSeeScores() then return false end
   return modlist.isOn(Live.hudState(app), key)
@@ -13076,6 +13987,12 @@ local sourceMark = { official = ' ✓', waiting = ' …', missing = ' (ez a gép
 
 drawers.last = function(c)
   local r = c.app.lastResult
+  if r and c.live.state == 'idle' and not require('src/platform').canSeeScores() then
+    -- the points are for the judges: only valid / zero (F08)
+    U.text(r.zeroRun and 'Utolsó: NULLÁS' or 'Utolsó: érvényes', 16 * c.k, r.zeroRun and U.col.red or U.col.green, true)
+    if r.zeroRun then U.text(table.concat(r.zeroReasons or {}, ', '), 12 * c.k, U.col.red) end
+    return
+  end
   if r and c.live.state == 'idle' then
     local v = viewOf(c.app, r)
     U.text((v.zero and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(v.final))) .. (sourceMark[v.source] or ''), 16 * c.k, v.zero and U.col.red or U.col.green, true)
@@ -13439,6 +14356,9 @@ function R.judgeDeduction(res, meta, app)
   local F = ui.InputTextFlags
   local nt, nch = ui.inputText('Megjegyzés (pl. korrekció az OZ 2-ben)##dedNote_' .. meta.file, note, bit.bor(F.Placeholder or 0))
   if nch and nt ~= nil and nt ~= note then app.setDeduction(meta.file, amount, nt) end
+  -- F10: common reasons as buttons (the points are still the judge's)
+  local nr = require('src/ui_event').reasonButtons('res' .. meta.file, note)
+  if nr then app.setDeduction(meta.file, amount, nr) end
   local v = app.officialView and app.officialView(res) or nil
   local base, zero = res.final or 0, res.zeroRun
   if v and v.source == 'official' then base, zero = v.final, v.zero end
@@ -15251,6 +16171,7 @@ local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 local official = require('src/official')
+local CallUI = require('src/ui_call')
 
 local app = {
   version = APP_VERSION,
@@ -15268,6 +16189,9 @@ app.upload = upload
 app.drivers = Drivers
 app.event = event
 app.official = official
+app.callUI = CallUI
+app.trackKey = function() return storage.trackKey() end
+app.nowText = function() return storage.timestampHuman() end
 app.cfg = config.merge(app.settings.scoring)
 if visibility.migrate(app.settings) then storage.saveSettings(app.settings) end
 -- 0.3.14: the judged car follows the camera by default (spectator mode). Older settings had 'own' as
@@ -15587,8 +16511,14 @@ local function onEvent(ev, s)
     saveRecord(rows, res, nil)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
+    -- F08 / F29: the pilot's own screen – valid / zero (also when the points are hidden), personal best
+    if watched == 0 then CallUI.noteOwnRun(app, res) end
     local v = official.view(res)
-    if v and v.source == 'official' then
+    if watched == 0 and not platform.canSeeScores() then
+      -- the points are for the judges here: only valid / zero (the number must not leak through the status line)
+      status(res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or 'Futás kész: érvényes (a pontot a bírók látják)',
+        res.zeroRun and U.col.red or U.col.green, 10)
+    elseif v and v.source == 'official' then
       status(v.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. v.reason) or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(v.final) .. ' pont'),
         v.zero and U.col.red or U.col.green, 10)
     else
@@ -15715,12 +16645,71 @@ end
 editor.init(app)
 telemetry.watchJumps(0)
 netsync.init(app)
+-- 0.5.0 (F02): every PC tells the others which layout it scores with (content fingerprint)
+netsync.ownLayout = function() return app.layout and app.layout.name or '', layoutMod.contentHash(app.layout) end
 upload.init(app)
 roles.init(app)
 app.roles = roles
 netsync.onRolePing = roles.onPing
 event.autoNext = app.settings.ui.eventAutoNext ~= false
 event.init(app)
+event.autoCall = app.settings.ui.eventAutoCall ~= false
+
+-- Camera (0.5.0, F09 / F18): when a run is armed, the judges' and the broadcaster's camera switches by itself –
+-- the 1st judge of the competition to the lead, the 2nd to the chase (A13), the broadcaster to the lead. Not
+-- on a PC whose own car is in the run, nor when switched off (Verseny fül → Csata → Kamera magától).
+function app.cameraTarget(info)
+  if not info or app.settings.ui.autoCamera == false then return nil end
+  if info.leadCar == 0 or info.chaseCar == 0 then return nil end
+  local role = event.myRole()
+  if role == 'streamer' then return info.leadCar, 'lead' end
+  local okN, me = pcall(ac.getDriverName, 0)
+  for i, j in ipairs(event.ev and event.ev.judges or {}) do
+    if okN and j == me then
+      if i == 2 then return info.chaseCar, 'chase' end
+      return info.leadCar, 'lead'
+    end
+  end
+  return nil
+end
+function app.cameraRoleText()
+  local role = event.myRole()
+  if role == 'streamer' then return '(közvetítő: a leadet követi)' end
+  local okN, me = pcall(ac.getDriverName, 0)
+  for i, j in ipairs(event.ev and event.ev.judges or {}) do
+    if okN and j == me then return i == 2 and '(2. bíró: a chase-t követi)' or string.format('(%d. bíró: a leadet követi)', i) end
+  end
+  return '(nem vagy a verseny bírói között: nem vált magától)'
+end
+event.onArmed = function(info)
+  local idx, what = app.cameraTarget(info)
+  if idx ~= nil and callable(ac.focusCar) then
+    pcall(ac.focusCar, idx)
+    status(string.format('Kamera: %s (%s)', tostring(what == 'chase' and info.chaseName or info.leadName), what == 'chase' and 'chase' or 'lead'), U.col.cyan, 6)
+  end
+end
+
+-- Replay (F13): only the installed app may control it (CSP: not for online scripts).
+function app.replayAvailable() return (not platform.online) and callable(ac.tryToToggleReplay) end
+function app.inReplay()
+  if not callable(ac.isInReplayMode) then return false end
+  local ok, v = pcall(ac.isInReplayMode)
+  return ok and v == true
+end
+function app.replayRun(key)
+  if not app.replayAvailable() then return false, 'csak a telepített appban' end
+  local start = key and event.runStartSim[key]
+  local okS, sim = pcall(ac.getSim)
+  local nowS = (okS and sim and sim.time or 0) / 1000
+  local rewind = start and math.max(5, nowS - start + 3) or 30
+  local ok, r = pcall(ac.tryToToggleReplay, true, math.min(rewind, 600))
+  if not ok then return false, tostring(r) end
+  if r == false then return false, 'a visszajátszás most nem elérhető' end
+  return true
+end
+function app.replayStop()
+  if app.replayAvailable() then pcall(ac.tryToToggleReplay, false) end
+end
 top.init(app)
 if rawget(_G, '__STUB') then _G.__CHT_APP = app end -- offline smoke tests only
 
@@ -16105,6 +17094,12 @@ local function drawTrack()
   if dm and dm.path and #dm.path >= 2 and (ed or ui_.decelAlways == true) and visibility.masterOn(app.settings) then
     draw3d.drawDecelMap(dm.path, app.compiled and app.compiled.decel, ed)
   end
+  -- F12: the last tandem run's lines (lead blue, chase purple) for the judges, until the next run is armed
+  if ui_.battleLines ~= false and event.lastPaths and visibility.masterOn(app.settings) and platform.canSeeScores() then
+    draw3d.drawPath(event.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
+    draw3d.drawPath(event.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
+  end
+  if app.drawExtra3D then app.drawExtra3D() end
   editor.render3D()
 end
 
@@ -16397,8 +17392,28 @@ function script.windowMain(dt)
   flushSave()
 end
 
+local finaleOk = false
 function script.windowHud(dt)
   Live.drawHud(app)
+  -- the pilot's big texts (call, countdown, valid / zero): drawn over the whole screen from here when
+  -- ui.onUIFinale is not there (installed app)
+  if not finaleOk then
+    local okU, uiState = pcall(ac.getUI)
+    local sz = okU and uiState and uiState.windowSize
+    local sw, sh = (sz and sz.x and sz.x > 100) and sz.x or 1920, (sz and sz.y and sz.y > 100) and sz.y or 1080
+    CallUI.drawInWindow(app, sw, sh)
+  end
+end
+if not platform.online and callable(ui.onUIFinale) then
+  local fails = 0
+  pcall(ui.onUIFinale, function()
+    if fails > 3 or app.passive then return end
+    local okU, uiState = pcall(ac.getUI)
+    local sz = okU and uiState and uiState.windowSize
+    local sw, sh = (sz and sz.x and sz.x > 100) and sz.x or 1920, (sz and sz.y and sz.y > 100) and sz.y or 1080
+    local ok = pcall(CallUI.drawOnline, app, sw, sh)
+    if ok then finaleOk = true else fails = fails + 1; finaleOk = false end
+  end)
 end
 
 function script.windowHudSettings(dt)
@@ -16613,6 +17628,7 @@ if platform.online then
         local sw, sh = screenSize()
         Broadcast.drawOnline(app, sw, sh)
       end
+      do local sw, sh = screenSize(); CallUI.drawOnline(app, sw, sh) end
       launcher()
       if onlineUI.hud then
         onlineWindow({ id = 'chtOnlineHud', title = 'CHT Drift HUD', posKey = 'onlineHudPos', sizeKey = 'onlineHudSize',

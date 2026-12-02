@@ -392,6 +392,18 @@ function D.drawTab(app)
         if d.connected then ui.sameLine(); ui.textColored('●', U.col.green); U.tip('Most fent van a szerveren.') end
         local role = roleOf(app, d)
         if role then ui.sameLine(); U.pill(roleNames[role] or role, role == 'judge' and U.col.purple or U.col.cyan) end
+        -- 0.5.0 (F02): another layout (or another version of it) on that PC → other points
+        local N = app.netsync
+        local mm = d.carIndex and d.carIndex ~= 0 and N and N.layoutMismatch and N.layoutMismatch(d.carIndex)
+        if mm then
+          ui.sameLine(); U.pill('más pályaterv', U.col.orange)
+          U.tip(string.format('Ennél a pilótánál „%s” pályaterv van betöltve (vagy annak más változata), itt „%s”. Más zónákkal más pont jön ki: nála Pálya fül → a jó pályaterv betöltése, vagy „Frissítés a szerverről”.', mm.name ~= '' and mm.name or '?', tostring(mm.own)))
+        end
+        local peer = d.carIndex and d.carIndex ~= 0 and N and N.peer and N.peer(d.carIndex)
+        if peer and peer.appVersion ~= '' and platform.versionLess(peer.appVersion, app.version) then
+          ui.sameLine(); U.pill('régi program ' .. peer.appVersion, U.col.orange)
+          U.tip('Nála régebbi program fut (valószínűleg a telepített app): frissítse a mappát, vagy nevezze át, és a szerverről kapott változat fut.')
+        end
         if judged ~= nil and d.carIndex == judged then
           ui.sameLine()
           ui.textColored(live and ' ▶ most fut (ezt pontozza ez a gép)' or ' ◉ ezt követi a kamera', U.col.purple)

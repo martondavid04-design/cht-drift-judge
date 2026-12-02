@@ -60,7 +60,7 @@ end
 
 -- Modules that show points are hidden on an online pilot PC when the server keeps the points for the
 -- judges (pilotScores = 0 in the server's [SCRIPT_…] section).
-local scoreModules = { last = true, summary = true }
+local scoreModules = { summary = true } -- 0.5.0 (F08): „Utolsó” stays – without points it shows valid / zero
 function Live.hudEnabled(app, key)
   if scoreModules[key] and not platform.canSeeScores() then return false end
   return modlist.isOn(Live.hudState(app), key)
@@ -248,6 +248,12 @@ local sourceMark = { official = ' ✓', waiting = ' …', missing = ' (ez a gép
 
 drawers.last = function(c)
   local r = c.app.lastResult
+  if r and c.live.state == 'idle' and not require('src/platform').canSeeScores() then
+    -- the points are for the judges: only valid / zero (F08)
+    U.text(r.zeroRun and 'Utolsó: NULLÁS' or 'Utolsó: érvényes', 16 * c.k, r.zeroRun and U.col.red or U.col.green, true)
+    if r.zeroRun then U.text(table.concat(r.zeroReasons or {}, ', '), 12 * c.k, U.col.red) end
+    return
+  end
   if r and c.live.state == 'idle' then
     local v = viewOf(c.app, r)
     U.text((v.zero and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(v.final))) .. (sourceMark[v.source] or ''), 16 * c.k, v.zero and U.col.red or U.col.green, true)

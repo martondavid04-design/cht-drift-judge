@@ -35,6 +35,7 @@ local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 local official = require('src/official')
+local CallUI = require('src/ui_call')
 
 local app = {
   version = APP_VERSION,
@@ -52,6 +53,9 @@ app.upload = upload
 app.drivers = Drivers
 app.event = event
 app.official = official
+app.callUI = CallUI
+app.trackKey = function() return storage.trackKey() end
+app.nowText = function() return storage.timestampHuman() end
 app.cfg = config.merge(app.settings.scoring)
 if visibility.migrate(app.settings) then storage.saveSettings(app.settings) end
 -- 0.3.14: the judged car follows the camera by default (spectator mode). Older settings had 'own' as
@@ -371,8 +375,14 @@ local function onEvent(ev, s)
     saveRecord(rows, res, nil)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
+    -- F08 / F29: the pilot's own screen – valid / zero (also when the points are hidden), personal best
+    if watched == 0 then CallUI.noteOwnRun(app, res) end
     local v = official.view(res)
-    if v and v.source == 'official' then
+    if watched == 0 and not platform.canSeeScores() then
+      -- the points are for the judges here: only valid / zero (the number must not leak through the status line)
+      status(res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or 'Futás kész: érvényes (a pontot a bírók látják)',
+        res.zeroRun and U.col.red or U.col.green, 10)
+    elseif v and v.source == 'official' then
       status(v.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. v.reason) or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(v.final) .. ' pont'),
         v.zero and U.col.red or U.col.green, 10)
     else
@@ -499,12 +509,71 @@ end
 editor.init(app)
 telemetry.watchJumps(0)
 netsync.init(app)
+-- 0.5.0 (F02): every PC tells the others which layout it scores with (content fingerprint)
+netsync.ownLayout = function() return app.layout and app.layout.name or '', layoutMod.contentHash(app.layout) end
 upload.init(app)
 roles.init(app)
 app.roles = roles
 netsync.onRolePing = roles.onPing
 event.autoNext = app.settings.ui.eventAutoNext ~= false
 event.init(app)
+event.autoCall = app.settings.ui.eventAutoCall ~= false
+
+-- Camera (0.5.0, F09 / F18): when a run is armed, the judges' and the broadcaster's camera switches by itself –
+-- the 1st judge of the competition to the lead, the 2nd to the chase (A13), the broadcaster to the lead. Not
+-- on a PC whose own car is in the run, nor when switched off (Verseny fül → Csata → Kamera magától).
+function app.cameraTarget(info)
+  if not info or app.settings.ui.autoCamera == false then return nil end
+  if info.leadCar == 0 or info.chaseCar == 0 then return nil end
+  local role = event.myRole()
+  if role == 'streamer' then return info.leadCar, 'lead' end
+  local okN, me = pcall(ac.getDriverName, 0)
+  for i, j in ipairs(event.ev and event.ev.judges or {}) do
+    if okN and j == me then
+      if i == 2 then return info.chaseCar, 'chase' end
+      return info.leadCar, 'lead'
+    end
+  end
+  return nil
+end
+function app.cameraRoleText()
+  local role = event.myRole()
+  if role == 'streamer' then return '(közvetítő: a leadet követi)' end
+  local okN, me = pcall(ac.getDriverName, 0)
+  for i, j in ipairs(event.ev and event.ev.judges or {}) do
+    if okN and j == me then return i == 2 and '(2. bíró: a chase-t követi)' or string.format('(%d. bíró: a leadet követi)', i) end
+  end
+  return '(nem vagy a verseny bírói között: nem vált magától)'
+end
+event.onArmed = function(info)
+  local idx, what = app.cameraTarget(info)
+  if idx ~= nil and callable(ac.focusCar) then
+    pcall(ac.focusCar, idx)
+    status(string.format('Kamera: %s (%s)', tostring(what == 'chase' and info.chaseName or info.leadName), what == 'chase' and 'chase' or 'lead'), U.col.cyan, 6)
+  end
+end
+
+-- Replay (F13): only the installed app may control it (CSP: not for online scripts).
+function app.replayAvailable() return (not platform.online) and callable(ac.tryToToggleReplay) end
+function app.inReplay()
+  if not callable(ac.isInReplayMode) then return false end
+  local ok, v = pcall(ac.isInReplayMode)
+  return ok and v == true
+end
+function app.replayRun(key)
+  if not app.replayAvailable() then return false, 'csak a telepített appban' end
+  local start = key and event.runStartSim[key]
+  local okS, sim = pcall(ac.getSim)
+  local nowS = (okS and sim and sim.time or 0) / 1000
+  local rewind = start and math.max(5, nowS - start + 3) or 30
+  local ok, r = pcall(ac.tryToToggleReplay, true, math.min(rewind, 600))
+  if not ok then return false, tostring(r) end
+  if r == false then return false, 'a visszajátszás most nem elérhető' end
+  return true
+end
+function app.replayStop()
+  if app.replayAvailable() then pcall(ac.tryToToggleReplay, false) end
+end
 top.init(app)
 if rawget(_G, '__STUB') then _G.__CHT_APP = app end -- offline smoke tests only
 
@@ -889,6 +958,12 @@ local function drawTrack()
   if dm and dm.path and #dm.path >= 2 and (ed or ui_.decelAlways == true) and visibility.masterOn(app.settings) then
     draw3d.drawDecelMap(dm.path, app.compiled and app.compiled.decel, ed)
   end
+  -- F12: the last tandem run's lines (lead blue, chase purple) for the judges, until the next run is armed
+  if ui_.battleLines ~= false and event.lastPaths and visibility.masterOn(app.settings) and platform.canSeeScores() then
+    draw3d.drawPath(event.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
+    draw3d.drawPath(event.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
+  end
+  if app.drawExtra3D then app.drawExtra3D() end
   editor.render3D()
 end
 
@@ -1181,8 +1256,28 @@ function script.windowMain(dt)
   flushSave()
 end
 
+local finaleOk = false
 function script.windowHud(dt)
   Live.drawHud(app)
+  -- the pilot's big texts (call, countdown, valid / zero): drawn over the whole screen from here when
+  -- ui.onUIFinale is not there (installed app)
+  if not finaleOk then
+    local okU, uiState = pcall(ac.getUI)
+    local sz = okU and uiState and uiState.windowSize
+    local sw, sh = (sz and sz.x and sz.x > 100) and sz.x or 1920, (sz and sz.y and sz.y > 100) and sz.y or 1080
+    CallUI.drawInWindow(app, sw, sh)
+  end
+end
+if not platform.online and callable(ui.onUIFinale) then
+  local fails = 0
+  pcall(ui.onUIFinale, function()
+    if fails > 3 or app.passive then return end
+    local okU, uiState = pcall(ac.getUI)
+    local sz = okU and uiState and uiState.windowSize
+    local sw, sh = (sz and sz.x and sz.x > 100) and sz.x or 1920, (sz and sz.y and sz.y > 100) and sz.y or 1080
+    local ok = pcall(CallUI.drawOnline, app, sw, sh)
+    if ok then finaleOk = true else fails = fails + 1; finaleOk = false end
+  end)
 end
 
 function script.windowHudSettings(dt)
@@ -1397,6 +1492,7 @@ if platform.online then
         local sw, sh = screenSize()
         Broadcast.drawOnline(app, sw, sh)
       end
+      do local sw, sh = screenSize(); CallUI.drawOnline(app, sw, sh) end
       launcher()
       if onlineUI.hud then
         onlineWindow({ id = 'chtOnlineHud', title = 'CHT Drift HUD', posKey = 'onlineHudPos', sizeKey = 'onlineHudSize',

@@ -153,6 +153,9 @@ function R.judgeDeduction(res, meta, app)
   local F = ui.InputTextFlags
   local nt, nch = ui.inputText('Megjegyzés (pl. korrekció az OZ 2-ben)##dedNote_' .. meta.file, note, bit.bor(F.Placeholder or 0))
   if nch and nt ~= nil and nt ~= note then app.setDeduction(meta.file, amount, nt) end
+  -- F10: common reasons as buttons (the points are still the judge's)
+  local nr = require('src/ui_event').reasonButtons('res' .. meta.file, note)
+  if nr then app.setDeduction(meta.file, amount, nr) end
   local v = app.officialView and app.officialView(res) or nil
   local base, zero = res.final or 0, res.zeroRun
   if v and v.source == 'official' then base, zero = v.final, v.zero end

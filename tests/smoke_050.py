@@ -21,6 +21,7 @@ import scenarios  # noqa: E402
 from smoke_038 import req, lua_list  # noqa: E402
 from smoke_040 import app_base, fake_clock, advance, receive_run, first, posts_of, sent_with  # noqa: E402
 from smoke_042 import drive_biased  # noqa: E402
+from smoke_040 import drive_pair, app_root  # noqa: E402
 
 FAILS = []
 OKS = []
@@ -136,8 +137,251 @@ def two_decimals():
     check(not errors(g), 'nincs hiba')
 
 
+
 # ---------------------------------------------------------------------------------------------------
-SECTIONS = [official_result, two_decimals]
+def director_with_quali(cars=3):
+    """Director's PC (installed app) with a competition and three qualified pilots."""
+    L, g, stub, app = app_base(cars=cars)
+    fake_clock(L)
+    req(L, 'src/official').clockFn = L.eval('function() return STUB.T end')
+    req(L, 'src/ui_call').clockFn = L.eval('function() return STUB.T end')
+    E = req(L, 'src/event')
+    N = req(L, 'src/netsync')
+    E.create('CHT próba')
+    return L, g, stub, app, E, N
+
+
+def quali_order_and_calls():
+    print('Kvali-sorrend, „Most / Készül”, hívás a rajthoz, visszaszámlálás (F04, F05):')
+    L, g, stub, app, E, N = director_with_quali()
+    cand = lua_list(E.qualiCandidates())
+    check(set(cand) == {'Pilóta 1', 'Pilóta 2', 'Pilóta 3'}, 'a sorsolás jelöltjei: a fent lévő pilóták, a versenyigazgató nélkül (%s)' % cand)
+    seq = iter([0.99, 0.0, 0.5, 0.2])
+    ok = first(E.drawOrder(L.eval('function(f) return f end')(lambda: next(seq, 0.3))))
+    order = lua_list(E.ev.quali.order)
+    check(ok is True and len(order) == 3 and set(order) == set(cand), 'sorrend kisorsolva: ' + ', '.join(order))
+    now, nxt = E.orderNow()
+    check(now == order[0] and nxt == order[1], 'Most: %s · Készül: %s' % (now, nxt))
+    calls = sent_with(stub, 'cht.driftjudge.call.v1')
+    check(len(calls) >= 1 and calls[-1].kind == 1, 'hívás üzenet ment (kvalifikáció)')
+    nowIdx = int(now.split()[-1])
+    check(calls[-1].nowCar == nowIdx and calls[-1].nextCar == int(nxt.split()[-1]), 'az üzenetben a mostani és a következő autó (szerver-azonosító)')
+    # the driver now does his 2 runs → the next one is called by himself
+    receive_run(L, N, nowIdx, 101, 80, 50, 15, 15)
+    advance(stub, 3)
+    check(E.orderNow() == (now, nxt), '1 futás után még ő jön')
+    receive_run(L, N, nowIdx, 102, 82, 51, 15, 16)
+    advance(stub, 3)
+    now2, nxt2 = E.orderNow()
+    check(now2 == order[1], 'a 2. futása után magától a következő jön: %s' % now2)
+    check(sent_with(stub, 'cht.driftjudge.call.v1')[-1].nowCar == int(now2.split()[-1]), 'és megy az új hívás')
+    E.orderMove(-1)
+    check(E.orderNow()[0] == order[0], 'kézzel vissza lehet lépni')
+    E.orderSet(3)
+    check(E.orderNow() == (order[2], None), 'kézzel bárkit lehet hívni (az utolsó: nincs „Készül”)')
+    # a pilot's PC receives the call: big text, then the countdown
+    C = req(L, 'src/ui_call')
+    stub.deliverFrom(2, 'cht.driftjudge.call.v1', L.table_from({'eventId': E.ev.id, 'seq': 500, 'kind': 1, 'nowCar': 0, 'nextCar': 1,
+                                                                'leadCar': 255, 'chaseCar': 255, 'countdown': 0}))
+    check(E.callForMe() == 'now', 'a pilóta gépén: ő jön (callForMe = now)')
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text == 'TE JÖSSZ!' and lines[0].size == 64, 'nagy felirat: „TE JÖSSZ!”')
+    advance(stub, 9)
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text == 'TE JÖSSZ!' and lines[0].size == 24, '8 mp után kicsiben marad, amíg ő jön')
+    stub.deliverFrom(2, 'cht.driftjudge.call.v1', L.table_from({'eventId': E.ev.id, 'seq': 501, 'kind': 2, 'nowCar': 255, 'nextCar': 255,
+                                                                'leadCar': 1, 'chaseCar': 0, 'countdown': 3}))
+    check(E.callForMe() == 'chase', 'csatában: ő a chase')
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text == '3', 'visszaszámlálás: 3')
+    advance(stub, 2.1)
+    check(lua_list(C.lines(app))[0].text == '1', '… 1')
+    advance(stub, 1.2)
+    check(lua_list(C.lines(app))[0].text == 'RAJT!', '… RAJT!')
+    advance(stub, 2)
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text == 'TE JÖSSZ – CHASE', 'utána: „TE JÖSSZ – CHASE”')
+    # the same call again (every 5 s) does not restart the countdown
+    stub.deliverFrom(2, 'cht.driftjudge.call.v1', L.table_from({'eventId': E.ev.id, 'seq': 501, 'kind': 2, 'nowCar': 255, 'nextCar': 255,
+                                                                'leadCar': 1, 'chaseCar': 0, 'countdown': 1}))
+    check(lua_list(C.lines(app))[0].text == 'TE JÖSSZ – CHASE', 'ugyanaz a hívás újra (5 mp-enként): nem indul újra a visszaszámlálás')
+    E.orderClear()
+    check(E.ev.quali.order is None, 'a sorrend törölhető')
+    s = g.script
+    for _ in range(3):
+        s.windowMain(0.016)
+        s.windowHud(0.016)
+    check(not errors(g), 'nincs hiba (a Verseny fül és a pilóta felirata is rajzol)')
+
+
+def checklist_and_layouts():
+    print('Ellenőrzés a verseny előtt, pályaterv-egyezés (F01, F02):')
+    L, g, stub, app, E, N = director_with_quali()
+    Lay = req(L, 'src/layout')
+    h1 = Lay.contentHash(app.layout)
+    copy = L.eval('function(l) return JSON.parse(JSON.stringify(l)) end')(app.layout)
+    check(h1 == Lay.contentHash(copy) and h1 != 0, 'a pályaterv ujjlenyomata a mentett szövegtől független (%d)' % h1)
+    copy.zones[1].points[1].x = copy.zones[1].points[1].x + 0.5
+    check(Lay.contentHash(copy) != h1, 'egy pont elmozdítása más ujjlenyomatot ad')
+    # the others' hello + layout
+    for i in (1, 2, 3):
+        stub.deliverFrom(i, 'cht.driftjudge.hello.v1', L.table_from({'steamId': '7656119800000000%d' % i, 'role': '', 'appVersion': app.version}))
+    stub.deliverFrom(1, 'cht.driftjudge.lay.v1', L.table_from({'hash': h1, 'name': app.layout.name}))
+    stub.deliverFrom(2, 'cht.driftjudge.lay.v1', L.table_from({'hash': 12345, 'name': 'Régi terv'}))
+    check(N.layoutMismatch(1) is None, 'Pilóta 1: ugyanaz a pályaterv')
+    mm = N.layoutMismatch(2)
+    check(mm is not None and mm.name == 'Régi terv', 'Pilóta 2: más pályaterv („Régi terv”) – jelezve')
+    C = req(L, 'src/checklist')
+    items = lua_list(C['items'](app))
+    txt = {it.text: it.ok for it in items}
+    lay = [t for t in txt if t.startswith('Más pályaterv')]
+    check(lay and txt[lay[0]] is False and 'Pilóta 2 (Régi terv)' in lay[0], 'ellenőrzőlista: „Más pályaterv: Pilóta 2 (Régi terv)”')
+    judges = [t for t in txt if t.startswith('Bírók fent')]
+    check(judges and txt[judges[0]] is False, 'ellenőrzőlista: kevés bíró (0 / 2)')
+    E.ev.judges = L.table_from(['Pilóta 1', 'Pilóta 3'])
+    items = lua_list(C['items'](app))
+    judges = [it for it in items if it.text.startswith('Bírók fent')]
+    check(judges and judges[0].ok is True and '2 / 2' in judges[0].text, 'két bíró fent: rendben')
+    prog = [it for it in items if it.text.startswith('A program mindenkinél fut')]
+    check(prog and prog[0].ok is True, 'a program mindenkinél fut (mindenki jelzett)')
+    # own layout announced (a few seconds after someone joined), and again when it changes
+    advance(stub, 4)
+    sends = sent_with(stub, 'cht.driftjudge.lay.v1')
+    check(len(sends) >= 1 and sends[-1].hash == h1, 'a saját pályaterv ujjlenyomata elmegy a többieknek (a telepített appból is)')
+    n0 = len(sends)
+    app.layout.zones[1].points[1].x = app.layout.zones[1].points[1].x + 1
+    advance(stub, 3)
+    sends = sent_with(stub, 'cht.driftjudge.lay.v1')
+    check(len(sends) == n0 + 1 and sends[-1].hash != h1, 'a pályaterv módosítása után az új ujjlenyomat is elmegy')
+    for _ in range(3):
+        g.script.windowMain(0.016)
+    check(not errors(g), 'nincs hiba')
+
+
+def championship_points():
+    print('Bajnokság (F06): pontok helyezés szerint, állás a táblázatból:')
+    L, g, stub, app, E, N = director_with_quali()
+    E.setSeason('CHT Bajnokság 2026', '1. forduló')
+    check(E.ev.season == 'CHT Bajnokság 2026' and E.ev.round == '1. forduló', 'bajnokság és forduló mentve a versenyhez')
+    st = L.table_from([L.table_from({'name': 'A', 'place': 1, 'stage': 'Győztes'}), L.table_from({'name': 'B', 'place': 2, 'stage': 'Döntő'}),
+                       L.table_from({'name': 'C', 'place': 5, 'stage': 'Negyeddöntő'}), L.table_from({'name': 'D', 'place': 9, 'stage': 'Kvalifikáció'}),
+                       L.table_from({'name': 'E', 'out': True})])
+    q = L.table_from([L.table_from({'name': 'B', 'place': 1, 'status': 'ok'}), L.table_from({'name': 'A', 'place': 2, 'status': 'ok'}),
+                      L.table_from({'name': 'C', 'place': 3, 'status': 'ok'})])
+    pts = E.pointsOf(st, q)
+    check(pts['A'] == 102 and pts['B'] == 91 and pts['C'] == 70 and pts['D'] == 10 and pts['E'] is None,
+          'pontok: győztes 100 + kvali 2. +2 = 102, döntős 88 + 3 = 91, 5. 69 + 1 = 70, csak kvali 10, kiesett 0')
+    url = E.url('season', L.table_from({'name': 'CHT Bajnokság 2026'}))
+    stub.webResponses[url] = json.dumps({'ok': True, 'rounds': ['1. forduló', '2. forduló'],
+                                         'rows': [{'place': 1, 'name': 'A', 'points': 190, 'rounds': 2, 'wins': 1, 'bestPlace': 1}]})
+    E.fetchSeason('CHT Bajnokság 2026')
+    advance(stub, 1)
+    check(E.season.state == 'ok' and E.season.rows[1].name == 'A' and E.season.rows[1].points == 190, 'az állás a táblázatból: 1. A – 190 pont')
+    V = req(L, 'src/ui_event')
+    V.setView('season')
+    for _ in range(3):
+        g.script.windowMain(0.016)
+    check(not errors(g), 'a Bajnokság nézet hiba nélkül rajzol')
+
+
+def judges_tools():
+    print('Bírók: kamera magától, levonás-okok, szavazás-emlékeztető, nyomvonalak, visszajátszás (F09–F13):')
+    L, g, stub, app, E, N = director_with_quali()
+    receive_run(L, N, 1, 11, 80, 50, 15, 15)
+    receive_run(L, N, 2, 21, 75, 48, 14, 13)
+    advance(stub, 3)
+    first(E.buildBracket(4))
+    # camera (F09): the 2nd judge follows the chase, the 1st the lead, not in the list: nothing
+    info = L.table_from({'key': 'x#1', 'leadCar': 1, 'chaseCar': 2, 'leadName': 'Pilóta 1', 'chaseName': 'Pilóta 2'})
+    E.ev.judges = L.table_from(['Pilóta 3', 'Teszt Pilóta'])
+    idx, what = app.cameraTarget(info)
+    check(idx == 2 and what == 'chase', '2. bíró: a kamera a chase-re (A13)')
+    E.ev.judges = L.table_from(['Teszt Pilóta', 'Pilóta 3'])
+    idx, what = app.cameraTarget(info)
+    check(idx == 1 and what == 'lead', '1. bíró: a leadre')
+    app.settings.ui.role = 'streamer'
+    idx, what = app.cameraTarget(info)
+    check(idx == 1 and what == 'lead', 'közvetítő: a leadre (F18)')
+    app.settings.ui.role = None
+    own = L.table_from({'key': 'x#2', 'leadCar': 0, 'chaseCar': 2})
+    check(app.cameraTarget(own) is None, 'ha a saját autója is a csatában van: nem vált')
+    app.settings.ui.autoCamera = False
+    check(app.cameraTarget(info) is None, 'kikapcsolva: nem vált')
+    app.settings.ui.autoCamera = True
+    stub.focusCalls = 0
+    ok = first(E.arm())
+    check(ok is True and stub.sim.focusedCar == 1, 'élesítéskor a kamera magától a leadre váltott (1. bíró)')
+    calls = sent_with(stub, 'cht.driftjudge.call.v1')
+    check(calls and calls[-1].kind == 2 and calls[-1].leadCar == 1 and calls[-1].chaseCar == 2, 'élesítéskor a két pilóta hívása is ment (Lead / Chase)')
+    # lines (F12) and replay (F13)
+    L.execute("ac.tryToToggleReplay = function(a, r) STUB.replay = { a = a, r = r }; return true end; ac.isInReplayMode = function() return STUB.replay ~= nil and STUB.replay.a == true end")
+    b, cur = E.current()
+    drive_pair(L, g, 1, 2)
+    lp = E.lastPaths
+    check(lp is not None and len(lua_list(lp.lead)) > 50 and len(lua_list(lp.chase)) > 50, 'a futás után a két nyomvonal megvan (%d / %d pont)' % (len(lua_list(lp.lead)) if lp else 0, len(lua_list(lp.chase)) if lp else 0))
+    p1 = lp.lead[10] if lp else None
+    check(p1 is not None and p1.y is not None and p1.a is not None, 'a pontokban magasság és szög is (a 3D rajzhoz)')
+    key = b.id + '#1'
+    check(E.runStartSim[key] is not None, 'a futás kezdete megvan (visszajátszáshoz)')
+    ok = first(app.replayRun(key))
+    check(ok is True and stub.replay.a is True and stub.replay.r >= 5, 'visszajátszás: a futás elejére tekerve (%.1f s)' % (stub.replay.r if stub.replay else -1))
+    app.replayStop()
+    check(stub.replay.a is False, 'vissza élőbe')
+    # the 2nd run starts → the lines of run 1 go away
+    drive_pair(L, g, 2, 1)
+    check(cur.state == 'voting', 'a 2. futás után szavazás')
+    # vote reminder (F11)
+    pair = E.pairOf(b)
+    check(E.voteOverdue(b, pair) is False and set(lua_list(E.voteMissing(b, pair))) == {'Teszt Pilóta', 'Pilóta 3'}, 'a szavazás elején még nem késő; hiányzik: mindkét bíró')
+    advance(stub, 21)
+    check(E.voteOverdue(b, pair) is True, '20 mp után: emlékeztető (villog a bíró gombja, a versenyigazgató látja, ki hiányzik)')
+    E.vote('a')
+    check(lua_list(E.voteMissing(b, pair)) == ['Pilóta 3'], 'a saját szavazat után már csak Pilóta 3 hiányzik')
+    V = req(L, 'src/ui_event')
+    V.setView('battle')
+    for _ in range(3):
+        g.script.windowMain(0.016)
+    # deduction reasons (F10)
+    check(V.addReason('', 'kontakt') == 'kontakt' and V.addReason('kontakt', 'vonal') == 'kontakt, vonal' and V.addReason('kontakt, vonal', 'vonal') == 'kontakt, vonal',
+          'levonás-ok gombok: a megjegyzéshez fűzik (ismétlés nélkül)')
+    check(not errors(g), 'nincs hiba')
+
+
+def pilot_screen():
+    print('A pilóta képernyője: érvényes / nullás pont nélkül, egyéni csúcs (F08, F29):')
+    # online, points hidden from the pilots
+    from smoke_038 import online_base
+    L, g, stub, app = online_base({'layout': 'Teszt', 'pilotScores': 0}, steam_id='76561198000000099')
+    req(L, 'src/ui_call').clockFn = L.eval('function() return STUB.T or os.clock() end')
+    drive_biased(stub, 0)
+    res = app.lastResult
+    check(res is not None, 'saját futás lezárult')
+    if res is None:
+        return
+    msg = str(app.statusMessage)
+    check(('érvényes' in msg or 'Nullás' in msg) and (res.zeroRun or ('%.2f' % res.final) not in msg), 'állapotsor pont nélkül: „%s”' % msg)
+    C = req(L, 'src/ui_call')
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text in ('ÉRVÉNYES FUTÁS', 'NULLÁS KÖR'), 'nagy felirat: %s' % (lines[0].text if lines else None))
+    for _ in range(3):
+        g.script.drawUI()
+    check(not errors(g), 'online rajzolás hiba nélkül')
+    # personal best (points visible)
+    L, g, stub, app = app_base(cars=1)
+    C = req(L, 'src/ui_call')
+    C.noteOwnRun(app, L.table_from({'final': 80, 'zeroReasons': L.table_from([])}))
+    check(C.verdict.pb is None, 'első futás: még nincs csúcs (eltárolja)')
+    C.noteOwnRun(app, L.table_from({'final': 78, 'zeroReasons': L.table_from([])}))
+    check(C.verdict.pb is None, 'gyengébb futás: nincs felirat')
+    C.noteOwnRun(app, L.table_from({'final': 85.5, 'zeroReasons': L.table_from([])}))
+    check(C.verdict.pb is True and C.verdict.prevBest == 80, 'jobb futás: „ÚJ EGYÉNI CSÚCS!” (előző 80)')
+    lines = lua_list(C.lines(app))
+    check(lines and lines[0].text == 'ÚJ EGYÉNI CSÚCS!' and '85.50' in lines[0].sub, 'felirat: ' + (lines[0].sub if lines else '-'))
+    check(abs(C.personalBest(app) - 85.5) < 1e-9, 'a csúcs elmentve a beállításokba (pályánként / pályatervenként)')
+    check(not errors(g), 'nincs hiba')
+
+# ---------------------------------------------------------------------------------------------------
+SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen]
 
 
 def main():

@@ -395,6 +395,28 @@ function layout.compile(l, cfg)
   return c
 end
 
+-- 0.5.0 (F02): fingerprint of what the scoring uses (zones, gates, tempo, weighting, accel/decel map) – the
+-- same layout gives the same number on every PC, whatever the key order or number format of its file.
+local function canon(v)
+  local t = type(v)
+  if t == 'number' then return string.format('%.3f', v) end
+  if t ~= 'table' then return tostring(v) end
+  local keys = {}
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local out = {}
+  for _, k in ipairs(keys) do out[#out + 1] = tostring(k) .. '=' .. canon(v[k]) end
+  return '{' .. table.concat(out, ',') .. '}'
+end
+function layout.contentHash(l)
+  if type(l) ~= 'table' then return 0 end
+  local s = canon({ zones = l.zones or {}, gates = l.gates or {}, tempoMin = l.tempoMin, tempoFull = l.tempoFull,
+    weighting = l.weighting, zonePoints = l.zonePoints, decel = l.decelMap and l.decelMap.segments or nil })
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+  return h
+end
+
 -- Stable short hash of a layout (to link recordings with the layout version they were judged with).
 function layout.hash(l, jsonText)
   local s = jsonText or ''

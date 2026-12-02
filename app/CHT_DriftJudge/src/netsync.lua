@@ -30,6 +30,8 @@ N.peers = {}         -- [carIndex] = { steamId, role, appVersion, name, at } fro
 N.helloSent = 0
 N.helloEvery = 120
 N.onRolePing = nil   -- set by src/roles.lua
+N.layouts = {}       -- 0.5.0 (F02): [carIndex] = { hash, name, at } – which layout each PC scores with
+N.ownLayout = nil    -- set by the app: function() → name, hash
 
 local function buildLayout()
   local S = ac.StructItem
@@ -46,7 +48,7 @@ local function buildLayout()
 end
 
 local sendFn = nil
-local helloFn, pingFn = nil, nil
+local helloFn, pingFn, layFn = nil, nil, nil
 local app = nil
 local helloAt = math.huge        -- clock() of the next hello (set by N.init)
 local lastAnswer = -100
@@ -60,6 +62,11 @@ end
 -- Copies a received message into a plain Lua table (the message object is reused by CSP).
 local function str(v) if v == nil then return '' end return tostring(v) end
 local function num(v) return tonumber(v) or 0 end
+local function clip(s, n)
+  s = tostring(s or '')
+  if #s <= n then return s end
+  return s:sub(1, n)
+end
 
 function N.receive(sender, msg)
   if not msg then return end
@@ -115,6 +122,39 @@ local function pingLayout()
   return { S.key('cht.driftjudge.role.v1'), steamId = S.string(20) }
 end
 
+local function layLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.lay.v1'), hash = S.uint32(), name = S.string(32) }
+end
+
+function N.receiveLayout(sender, msg)
+  if not msg then return end
+  local idx = sender and sender.index or -1
+  if idx <= 0 then return end
+  N.layouts[idx] = { hash = tonumber(msg.hash) or 0, name = tostring(msg.name or ''), at = clock() }
+end
+
+local lastLaySent, laySentHash = -100, nil
+local layDueAt = math.huge
+function N.sendLayout(force)
+  if not layFn or not N.ownLayout or not N.available() then return false end
+  local okL, name, hash = pcall(N.ownLayout)
+  if not okL then return false end
+  if not force and hash == laySentHash and clock() - lastLaySent < N.helloEvery then return false end
+  local ok, r = pcall(layFn, { hash = hash or 0, name = clip(name or '', 31) })
+  if ok and r ~= false then lastLaySent, laySentHash = clock(), hash return true end
+  return false
+end
+
+-- Another PC scores with another layout (or another version of it)? → { name, own } or nil
+function N.layoutMismatch(carIndex)
+  local l = N.layouts[carIndex]
+  if not l or not N.ownLayout or not N.peer(carIndex) then return nil end
+  local okL, name, hash = pcall(N.ownLayout)
+  if not okL or l.hash == hash then return nil end
+  return { name = l.name, own = name, theirs = l.hash, mine = hash }
+end
+
 function N.receiveHello(sender, msg)
   if not msg then return end
   local idx = sender and sender.index or -1
@@ -128,6 +168,7 @@ function N.receiveHello(sender, msg)
   if not known and clock() - lastAnswer > 10 then
     lastAnswer = clock()
     helloAt = math.min(helloAt, clock() + 1 + math.random() * 2)
+    layDueAt = math.min(layDueAt, clock() + 1 + math.random() * 2)
   end
 end
 
@@ -136,7 +177,7 @@ function N.sendHello()
   if not helloFn or not me or not N.available() then return false end
   local role = platform.serverRole() or ''
   local ok, r = pcall(helloFn, { steamId = me, role = role, appVersion = app and app.version or '' })
-  if ok and r ~= false then N.helloSent = N.helloSent + 1 return true end
+  if ok and r ~= false then N.helloSent = N.helloSent + 1; N.sendLayout(true) return true end
   if not ok then N.lastError = tostring(r) end
   return false
 end
@@ -164,6 +205,14 @@ function N.update()
     -- not sent (messages not ready yet, no Steam ID): try again in 10 s
     helloAt = t + (N.sendHello() and N.helloEvery or 10)
   end
+  -- the layout: a few seconds after joining, when someone joins, when it changed (loaded another one, or
+  -- edited; at most every 2 s) and every 2 minutes – also from the installed app (it has no Steam ID / hello)
+  if layFn and N.ownLayout and t - lastLaySent > 2 then
+    local okL, _, hash = pcall(N.ownLayout)
+    if t >= layDueAt or (okL and laySentHash ~= nil and hash ~= laySentHash) or (laySentHash ~= nil and t - lastLaySent > N.helloEvery) then
+      if N.sendLayout(true) then layDueAt = math.huge else layDueAt = t + 10 end
+    end
+  end
 end
 
 function N.init(appRef)
@@ -180,6 +229,11 @@ function N.init(appRef)
     if not okR then N.lastError = tostring(err) end
   end, namespace())
   if okH then helloFn = h; helloAt = clock() + 5 end
+  local okY, ly = pcall(ac.OnlineEvent, layLayout(), function(sender, msg)
+    local okR, err = pcall(N.receiveLayout, sender, msg)
+    if not okR then N.lastError = tostring(err) end
+  end, namespace())
+  if okY then layFn = ly; layDueAt = clock() + 5 end
   local okP, pf = pcall(ac.OnlineEvent, pingLayout(), function(sender, msg)
     if msg and N.onRolePing then pcall(N.onRolePing, tostring(msg.steamId or '')) end
   end, namespace())
@@ -192,15 +246,10 @@ function N.init(appRef)
     end)
   end
   if callable(ac.onClientDisconnected) then
-    pcall(ac.onClientDisconnected, function(carIndex) N.peers[carIndex] = nil end)
+    pcall(ac.onClientDisconnected, function(carIndex) N.peers[carIndex] = nil; N.layouts[carIndex] = nil end)
   end
 end
 
-local function clip(s, n)
-  s = tostring(s or '')
-  if #s <= n then return s end
-  return s:sub(1, n)
-end
 
 -- Sends a finished run (result table of the judge). Returns true if it went out.
 function N.sendRun(res, layoutName, appVersion)

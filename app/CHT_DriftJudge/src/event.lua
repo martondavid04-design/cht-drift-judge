@@ -42,9 +42,21 @@ E.refreshEvery = 60        -- s: other PCs re-read the competition at least this
 E.autoNext = true          -- after run 1 of a pair, the 2nd run (lead swapped) is armed by itself
 E.clockFn = nil
 local function clock() return (E.clockFn or os.clock)() end
+-- 0.5.0
+E.call = nil               -- the last call (F04 / F05): { kind = 'quali' | 'battle', now, next, lead, chase (local car indices), seq, at, countdownAt }
+E.autoCall = true          -- director: the pilots are called by themselves (qualifying order, arming a run)
+E.callSeq = 0
+E.liveProx = nil           -- F19: the chase pilot's own proximity, live: { key, d, contacts, at }
+E.votingSeen = {}          -- F11: ['<battle>#p<pair>'] = clock() when the voting was first seen here
+E.voteRemindAfter = 20     -- s
+E.lastPaths = nil          -- F12: the last measured run's lines: { key, lead = {…}, chase = {…}, at, leadName, chaseName }
+E.runStartSim = {}         -- F13: ['<battle>#<run>'] = sim time (s) when the run started (replay)
+E.onArmed = nil            -- F09 / F18: set by the app – function(info) when a run is armed (camera)
+E.season = { state = 'none' } -- F06: the championship standings read from the data sheet
 
 local app = nil
 local liveFn, voteFn, dedFn, measFn = nil, nil, nil, nil
+local callFn, proxFn = nil, nil
 local saveAt, savingRev, savedRev = nil, nil, 0
 local nextFetchAt, nextListAt = math.huge, math.huge
 local wantFetch = nil
@@ -214,6 +226,7 @@ function E.create(name)
     track = storage.trackKey(), layout = app and app.layout and app.layout.name or '',
     director = { name = ownName(), steamId = platform.steamID() },
     judgeCount = 2, judges = {}, phase = 'quali', discord = true,
+    season = '', round = '',            -- 0.5.0 (F06): championship name and round (points in the data sheet)
     quali = { from = now(), manual = {}, table = {} },
     current = nil, log = {},
   }
@@ -321,6 +334,27 @@ local function updateQuali()
     qualiSig = sig
     ev.quali.table = t
     if not first or #t > 0 then E.touch(nil) end
+  end
+  -- F04: the driver whose turn it is has done the counted runs → the next one is called
+  local q = ev.quali
+  if q.order and q.pos and q.order[q.pos] then
+    local name = q.order[q.pos]
+    for _, e in ipairs(t) do
+      if e.name == name then
+        local need = e.third and 3 or 2
+        if (e.runs or 0) >= need or e.status == 'out' then
+          if q.pos < #q.order then
+            q.pos = q.pos + 1
+            E.touch(string.format('kvalifikáció: %s végzett, most %s jön', name, tostring(q.order[q.pos])))
+          else
+            q.pos = #q.order + 1
+            E.touch(string.format('kvalifikáció: %s végzett – a sorrend végére értünk', name))
+          end
+          if E.autoCall then E.sendCall('quali') end
+        end
+        break
+      end
+    end
   end
 end
 
@@ -463,7 +497,18 @@ function E.arm()
   cur.armedAt, cur.startedAt = now(), nil
   E.tracker, E.trackKey = tr, b.id .. '#' .. cur.run
   E.touch(string.format('%d. futás élesítve: %s vezet', cur.run, side == 'a' and b.a or b.b))
+  E.armed({ key = E.trackKey, battle = b.id, run = cur.run, leadCar = tr.cars.lead, chaseCar = tr.cars.chase,
+    leadName = tr.cars.leadName, chaseName = tr.cars.chaseName })
+  if E.autoCall then E.sendCall('battle') end
   return true
+end
+
+-- A run was armed (here, or the director's live message): the judges' / broadcaster's camera (F09, F18).
+local lastArmedKey = nil
+function E.armed(info)
+  if not info or info.key == lastArmedKey then return end
+  lastArmedKey = info.key
+  if E.onArmed then pcall(E.onArmed, info) end
 end
 
 function E.disarm()
@@ -567,6 +612,7 @@ local function recordRun(summary)
   b.runs[#b.runs + 1] = run
   local pairRuns = E.pairRuns(b, run.pair)
   cur.state = #pairRuns >= 2 and 'voting' or 'review'
+  if cur.state == 'voting' then cur.votingAt = clock(); E.votingSeen[b.id .. '#p' .. run.pair] = clock() end
   E.tracker, E.trackKey = nil, nil
   E.touch(string.format('%d. futás kész (%s vezetett)%s', run.n, run.lead,
     cur.state == 'voting' and ' – szavazás' or ''))
@@ -797,6 +843,7 @@ local function dedLayout()
 end
 
 local lastLiveSent = -100
+local lastCallSent, lastProxSent = -100, -100
 function E.sendLive()
   if not liveFn or not E.isDirector() or not available() then return false end
   local ev = E.ev
@@ -838,6 +885,15 @@ function E.receiveLive(sender, msg)
     screen = screenNames[tonumber(msg.screen) or 0] or 'auto' }
   E.live = live
   if live.winner and live.battle ~= '' and not E.decidedAt[live.battle] then E.decidedAt[live.battle] = clock() end
+  if live.phase == 'voting' and live.battle ~= '' then
+    local vk = live.battle .. '#p' .. tostring(live.pair or 1)
+    E.votingSeen[vk] = E.votingSeen[vk] or clock()
+  end
+  if live.phase == 'armed' and live.leadSide and live.battle ~= '' then
+    E.armed({ key = live.battle .. '#' .. live.run, battle = live.battle, run = live.run,
+      leadCar = live.leadSide == 'a' and live.carA or live.carB, chaseCar = live.leadSide == 'a' and live.carB or live.carA,
+      leadName = live.leadSide == 'a' and live.a or live.b, chaseName = live.leadSide == 'a' and live.b or live.a })
+  end
   -- someone else directs now (took over): this PC follows
   if E.ev and E.ev.id == id and E.isDirector() and live.directorHash ~= E.nameHash(ownName()) then
     note('A versenyt most ' .. live.director .. ' vezeti.', 'warn')
@@ -980,6 +1036,255 @@ function E.acceptsJudge(idx, name)
   return false
 end
 
+-- Qualifying order (0.5.0, F04) ------------------------------------------------------------------------------------
+-- The director draws the order of the qualifying (B01: the order changes, the 2 runs of a driver go one
+-- after the other). „Most / Készül” is shown on the broadcast and on the pilots' screen (call message);
+-- when the driver whose turn it is has done the counted runs (2, with a 3rd chance 3), the next one is
+-- called by itself. Candidates: the drivers on the server (not the judges / broadcaster) and anyone with a
+-- qualifying run.
+function E.qualiCandidates()
+  local ev = E.ev
+  if not ev then return {} end
+  local out, seen = {}, {}
+  local function add(n) if n and n ~= '' and n ~= '?' and not seen[n] then seen[n] = true; out[#out + 1] = n end end
+  local skip = {}
+  for _, j in ipairs(ev.judges or {}) do skip[j] = true end
+  for idx, p in pairs(app and app.netsync and app.netsync.peers or {}) do
+    local r = app.roles and app.roles.roleOf and app.roles.roleOf(p.steamId)
+    if r == 'judge' or r == 'streamer' or p.role == 'judge' or p.role == 'streamer' then skip[p.name or ''] = true end
+  end
+  local own = ownName()
+  if E.myRole() == 'judge' or E.myRole() == 'streamer' or E.isDirector() then skip[own] = true end
+  for _, e in ipairs(E.qualiTable()) do if not skip[e.name] then add(e.name) end end
+  for _, d in ipairs(E.qualiDrivers()) do if d.connected and not skip[d.name] then add(d.name) end end
+  return out
+end
+
+-- shuffle (rnd = optional function returning 0..1, for the tests)
+function E.drawOrder(rnd, names)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return false end
+  names = names or E.qualiCandidates()
+  if #names == 0 then return false, 'nincs pilóta a sorsoláshoz' end
+  local list = {}
+  for i, n in ipairs(names) do list[i] = n end
+  rnd = rnd or math.random
+  for i = #list, 2, -1 do
+    local j = math.floor(rnd() * i) + 1
+    if j > i then j = i end
+    list[i], list[j] = list[j], list[i]
+  end
+  ev.quali.order, ev.quali.pos = list, 1
+  E.touch('kvalifikációs sorrend kisorsolva: ' .. table.concat(list, ', '))
+  if E.autoCall then E.sendCall('quali') end
+  return true
+end
+
+function E.orderSet(pos)
+  local q = E.ev and E.ev.quali
+  if not q or not q.order or not E.isDirector() then return end
+  q.pos = math.max(1, math.min(#q.order + 1, pos))
+  E.touch(q.order[q.pos] and ('kvalifikáció: most ' .. q.order[q.pos] .. ' jön') or 'kvalifikáció: a sorrend végére értünk')
+  if E.autoCall then E.sendCall('quali') end
+end
+function E.orderMove(delta) local q = E.ev and E.ev.quali if q and q.pos then E.orderSet(q.pos + delta) end end
+function E.orderClear()
+  local q = E.ev and E.ev.quali
+  if not q or not E.isDirector() then return end
+  q.order, q.pos = nil, nil
+  E.touch('kvalifikációs sorrend törölve')
+  E.sendCall('none')
+end
+
+-- name now, name next (or nil)
+function E.orderNow()
+  local q = E.ev and E.ev.quali
+  if not q or not q.order or not q.pos then return nil, nil end
+  return q.order[q.pos], q.order[q.pos + 1]
+end
+
+-- Calls (0.5.0, F04 / F05) -----------------------------------------------------------------------------------------
+-- The director → everyone: whose turn it is (qualifying: now / next; battle: lead / chase), optionally with a
+-- 3-2-1 countdown. The pilots concerned get a big text on their screen (src/ui_call.lua); the broadcast shows
+-- „Most / Készül”. Sent when it changes and every 5 s (a PC that joins meanwhile gets it too); a countdown
+-- only with a new call (seq).
+local callKinds = { none = 0, quali = 1, battle = 2 }
+local callKindNames = { [0] = 'none', 'quali', 'battle' }
+local function callLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.call.v1'), eventId = S.string(24), seq = S.uint32(), kind = S.byte(),
+    nowCar = S.byte(), nextCar = S.byte(), leadCar = S.byte(), chaseCar = S.byte(), countdown = S.byte() }
+end
+local function proxLayout()
+  local S = ac.StructItem
+  return { S.key('cht.driftjudge.prox.v1'), eventId = S.string(24), battle = S.string(8), run = S.byte(), d = S.float(), contacts = S.byte() }
+end
+
+local function slot(idx) local s = idx and E.sessionOf(idx) return (s and s >= 0 and s < 255) and s or 255 end
+
+-- kind: 'quali' | 'battle' | 'none'; countdown: seconds (0 / nil = none)
+function E.sendCall(kind, countdown)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return false end
+  E.callSeq = (E.callSeq or 0) + 1
+  local c = { kind = kind, seq = E.callSeq, at = clock(), countdown = countdown or 0 }
+  if kind == 'quali' then
+    local now, nxt = E.orderNow()
+    c.nowName, c.nextName = now, nxt
+    c.now, c.next = E.carOf(now), E.carOf(nxt)
+  elseif kind == 'battle' then
+    local b, cur = E.current()
+    if not b then return false end
+    local side = (cur and cur.leadSide) or E.nextLead(b) or b.firstLead or 'a'
+    c.leadName, c.chaseName = side == 'a' and b.a or b.b, side == 'a' and b.b or b.a
+    c.lead, c.chase = E.carOf(c.leadName), E.carOf(c.chaseName)
+  end
+  if (countdown or 0) > 0 then c.countdownAt = clock() + countdown end
+  E.call = c
+  return E.resendCall()
+end
+
+function E.resendCall()
+  local c = E.call
+  if not c or not callFn or not available() or not E.isDirector() then return false end
+  lastCallSent = clock()
+  local msg = { eventId = E.ev.id, seq = c.seq or 0, kind = callKinds[c.kind] or 0,
+    nowCar = slot(c.now), nextCar = slot(c.next), leadCar = slot(c.lead), chaseCar = slot(c.chase),
+    countdown = (c.countdownAt and c.countdownAt > clock()) and math.max(1, math.ceil(c.countdownAt - clock())) or 0 }
+  local ok, r = pcall(callFn, msg)
+  return ok and r ~= false
+end
+
+function E.receiveCall(sender, msg)
+  if not msg or not sender or sender.index == 0 then return end
+  local kind = callKindNames[tonumber(msg.kind) or 0] or 'none'
+  local seq = tonumber(msg.seq) or 0
+  local prev = E.call
+  local function nameOf(i)
+    if not i then return nil end
+    local okN, n = pcall(ac.getDriverName, i)
+    return okN and n and tostring(n) or nil
+  end
+  local c = { kind = kind, seq = seq, at = (prev and prev.seq == seq) and prev.at or clock(), eventId = tostring(msg.eventId or ''),
+    now = E.localOf(msg.nowCar), next = E.localOf(msg.nextCar), lead = E.localOf(msg.leadCar), chase = E.localOf(msg.chaseCar) }
+  c.nowName, c.nextName, c.leadName, c.chaseName = nameOf(c.now), nameOf(c.next), nameOf(c.lead), nameOf(c.chase)
+  if prev and prev.seq == seq then
+    c.countdownAt = prev.countdownAt
+  elseif (tonumber(msg.countdown) or 0) > 0 then
+    c.countdownAt = clock() + tonumber(msg.countdown)
+  end
+  E.call = c
+end
+
+-- What the call means for this PC's own car (car 0): nil | 'now' | 'next' | 'lead' | 'chase'
+function E.callForMe()
+  local c = E.call
+  if not c or c.kind == 'none' then return nil end
+  if c.kind == 'quali' then
+    if c.now == 0 then return 'now' end
+    if c.next == 0 then return 'next' end
+  elseif c.kind == 'battle' then
+    if c.lead == 0 then return 'lead' end
+    if c.chase == 0 then return 'chase' end
+  end
+  return nil
+end
+
+-- F19: the chase pilot's PC sends its own proximity live; the others keep the last one
+function E.sendProx(key, d, contacts)
+  if not proxFn or not available() or d == nil then return false end
+  local battle, run = tostring(key or ''):match('^(.-)#(%d+)$')
+  if not battle then return false end
+  local ok, r = pcall(proxFn, { eventId = (E.live and E.live.eventId) or (E.ev and E.ev.id) or '', battle = battle, run = tonumber(run),
+    d = d, contacts = math.min(254, contacts or 0) })
+  return ok and r ~= false
+end
+
+function E.receiveProx(sender, msg)
+  if not msg or not sender or sender.index == 0 then return end
+  E.liveProx = { key = tostring(msg.battle or '') .. '#' .. tostring(msg.run or 0), d = tonumber(msg.d), contacts = tonumber(msg.contacts) or 0,
+    at = clock(), from = sender.index }
+end
+
+-- The live proximity for the broadcast: the chase's own one if fresh (1 s), else this PC's measurement.
+function E.proxNow()
+  local lp = E.liveProx
+  if lp and clock() - lp.at < 1 and lp.d then return lp.d, lp.contacts, 'chase' end
+  local lv = E.tracker and E.tracker:live() or nil
+  if lv then return lv.prox, lv.contacts, 'here' end
+  return nil, nil, nil
+end
+
+-- Votes (F11): which judges have not voted yet, and is it late (20 s after the voting started)?
+function E.voteMissing(b, pair)
+  local ev = E.ev
+  if not ev or not b then return {} end
+  local votes = (b.votes and b.votes['p' .. (pair or E.pairOf(b))]) or {}
+  local out = {}
+  for _, j in ipairs(ev.judges or {}) do if not votes[j] then out[#out + 1] = j end end
+  return out
+end
+function E.voteOverdue(b, pair)
+  if not b or b.winner then return false end
+  local since = E.votingSeen[b.id .. '#p' .. tostring(pair or E.pairOf(b))]
+  if not since then
+    local cur = E.ev and E.ev.current
+    if cur and cur.battle == b.id and cur.votingAt then since = cur.votingAt end
+  end
+  return since ~= nil and clock() - since >= E.voteRemindAfter
+end
+
+-- Championship (0.5.0, F06) ----------------------------------------------------------------------------------------
+-- A competition can belong to a championship (name + round). The data sheet adds up the points of the
+-- finished competitions of the same championship (src/… tools/gsheet_collector.gs: placing points + a small
+-- qualifying bonus) and sends the standings to Discord after every round; here it is read back.
+E.seasonPoints = { 100, 88, 81, 75, 69, 68, 67, 66, 50, 49, 48, 47, 46, 45, 44, 43,
+  32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17 }
+E.seasonQualiOnly = 10
+E.seasonQualiBonus = { 3, 2, 1 }
+
+function E.setSeason(name, round)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  name = tostring(name or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  round = tostring(round or ''):gsub('^%s+', ''):gsub('%s+$', '')
+  if name == (ev.season or '') and round == (ev.round or '') then return end
+  ev.season, ev.round = name, round
+  E.touch(name ~= '' and string.format('bajnokság: %s%s', name, round ~= '' and (' · ' .. round) or '') or 'nem bajnoki verseny')
+end
+
+-- Points of one competition by the classification (the same rule as the data sheet uses).
+function E.pointsOf(standings, quali)
+  local pts = {}
+  local inBracket = {}
+  for _, e in ipairs(standings or {}) do
+    if not e.out and e.place then
+      local p = (e.stage == 'Kvalifikáció') and E.seasonQualiOnly or (E.seasonPoints[e.place] or E.seasonQualiOnly)
+      pts[e.name] = p
+      if e.stage ~= 'Kvalifikáció' then inBracket[e.name] = true end
+    end
+  end
+  for _, q in ipairs(quali or {}) do
+    if q.status == 'ok' and q.place and E.seasonQualiBonus[q.place] and pts[q.name] then pts[q.name] = pts[q.name] + E.seasonQualiBonus[q.place] end
+  end
+  return pts
+end
+
+function E.fetchSeason(name, cb)
+  if not name or name == '' then return end
+  if not (app and app.upload and app.upload.target():find('^https://')) then E.season = { state = 'off' } return end
+  if E.season.state == 'loading' then return end
+  E.season = { state = 'loading', name = name, at = clock() }
+  storage.fetchJSON(E.url('season', { name = name }), function(err, data)
+    if err or type(data) ~= 'table' or data.ok ~= true or type(data.rows) ~= 'table' then
+      E.season = { state = 'error', name = name, error = tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz'), at = clock() }
+    else
+      E.season = { state = 'ok', name = name, rows = data.rows, rounds = data.rounds or {}, at = clock() }
+    end
+    if cb then cb(E.season.state == 'ok') end
+  end)
+end
+
 -- Reading (other PCs) -------------------------------------------------------------------------------------------
 function E.url(action, params)
   local base = app and app.upload and app.upload.target() or ''
@@ -1032,11 +1337,23 @@ function E.update(dt)
   -- the tandem run being measured here
   if E.tracker and dt and dt > 0 then
     local ok, err = pcall(E.tracker.update, E.tracker, dt)
+    if ok and E.tracker and E.tracker.state == 'running' and E.trackKey and not E.runStartSim[E.trackKey] then
+      local okS, sim = pcall(ac.getSim)
+      E.runStartSim[E.trackKey] = (okS and sim and sim.time or 0) / 1000
+      E.lastPaths = nil -- the previous run's lines stay on the track until the next run starts (F12)
+    end
+    -- F19: the chase pilot's own PC sends its proximity live (4 per second) for the broadcast
+    if ok and E.tracker and E.trackMine == 'chase' and E.tracker.state == 'running' and t - lastProxSent >= 0.25 then
+      lastProxSent = t
+      E.sendProx(E.trackKey, E.tracker.prox and E.tracker.prox.now, #(E.tracker.contacts or {}))
+    end
     if not ok then
       note('Hiba a tandem mérésben: ' .. tostring(err), 'error')
       E.tracker, E.trackKey = nil, nil
     elseif E.tracker.state == 'done' then
       local s = E.tracker.summary
+      E.lastPaths = { key = E.trackKey, lead = E.tracker.path, chase = E.tracker.chasePath, at = clock(),
+        leadName = E.tracker.cars and E.tracker.cars.leadName, chaseName = E.tracker.cars and E.tracker.cars.chaseName }
       if E.isDirector() then
         recordRun(s)
       else
@@ -1055,6 +1372,8 @@ function E.update(dt)
     if saveAt and t >= saveAt and not savingRev then saveAt = nil; post() end
     -- the live state every 5 s (a PC that joined meanwhile gets it too)
     if t - lastLiveSent > 5 then E.sendLive() end
+    -- the call too (F04 / F05: a PC that joined meanwhile sees whose turn it is)
+    if E.call and t - lastCallSent > 5 then E.resendCall() end
   elseif E.involved() then
     if wantFetch and t >= nextFetchAt then
       local id = wantFetch
@@ -1096,6 +1415,10 @@ function E.init(a)
   if okD then dedFn = d end
   local okM, m = pcall(ac.OnlineEvent, measLayout(), wrap(E.receiveMeasure), namespace())
   if okM then measFn = m end
+  local okC, c = pcall(ac.OnlineEvent, callLayout(), wrap(E.receiveCall), namespace())
+  if okC then callFn = c end
+  local okP, pf = pcall(ac.OnlineEvent, proxLayout(), wrap(E.receiveProx), namespace())
+  if okP then proxFn = pf end
 end
 
 -- Text exports --------------------------------------------------------------------------------------------------
@@ -1128,6 +1451,9 @@ function E._reset()
   E.ev, E.tracker, E.trackKey, E.live = nil, nil, nil, nil
   E.localRuns, E.myVotes, E.messages = {}, {}, {}
   E.pending, E.decidedAt, E.trackMine = {}, {}, nil
+  E.call, E.liveProx, E.votingSeen, E.lastPaths, E.runStartSim, E.callSeq = nil, nil, {}, nil, {}, 0
+  E.season = { state = 'none' }
+  lastArmedKey, lastCallSent, lastProxSent = nil, -100, -100
   E.fetch = { state = 'none' }
   saveAt, savingRev, savedRev = nil, nil, 0
   nextFetchAt, nextListAt, wantFetch = math.huge, math.huge, nil

@@ -136,6 +136,7 @@ function T:resetStats()
   self.angle = { diffSum = 0, time = 0, within = 0 }
   self.line = { sum = 0, time = 0 }
   self.path = {}
+  self.chasePath = {}       -- 0.5.0 (F12): both cars' lines for the judges (3D, after the run)
   self.pass = nil
   self.passTime = 0
   self.stop = { lead = 0, chase = 0 }
@@ -203,8 +204,13 @@ function T:update(dt, getCar)
   -- lead's path (for the chase's line) and a short history of the lead (for contacts)
   local lp = self.path[#self.path]
   if not lp or geom.dist(lp.x, lp.z, L.px, L.pz) >= 0.5 then
-    self.path[#self.path + 1] = { x = L.px, z = L.pz, t = self.t }
+    self.path[#self.path + 1] = { x = L.px, y = L.py, z = L.pz, t = self.t, a = al }
     if #self.path > 4000 then table.remove(self.path, 1) end
+  end
+  local cp = self.chasePath[#self.chasePath]
+  if not cp or geom.dist(cp.x, cp.z, C.px, C.pz) >= 0.5 then
+    self.chasePath[#self.chasePath + 1] = { x = C.px, y = C.py, z = C.pz, t = self.t }
+    if #self.chasePath > 4000 then table.remove(self.chasePath, 1) end
   end
   self.hist[#self.hist + 1] = { t = self.t, spd = L.spd or 0, angle = al, faults = faultCount(jl), brake = L.brake or 0, hb = L.hb or 0 }
   while #self.hist > 0 and self.t - self.hist[1].t > 1.5 do table.remove(self.hist, 1) end

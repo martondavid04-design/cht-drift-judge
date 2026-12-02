@@ -560,6 +560,23 @@ function draw3d.drawDecelMap(path, cm, labels)
 end
 
 -- Run trace (rear midpoints), coloured by angle.
+-- 0.5.0: a line of points { x, y, z, a? } – one colour, or (byAngle = target angle) red → green by the
+-- angle at each point (the ghost line, F30). Thin lines a little above the road.
+function draw3d.drawPath(pts, color, byAngle, step)
+  if not pts or #pts < 2 then return end
+  step = step or 1
+  render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
+  local prev = pts[1]
+  for i = 1 + step, #pts, step do
+    local b = pts[i]
+    local c = color
+    if byAngle and byAngle > 0 then c = mixColor((b.a or 0) / byAngle) end
+    line(prev.x, (prev.y or 0) + 0.05, prev.z, b.x, (b.y or 0) + 0.05, b.z, c)
+    prev = b
+  end
+  render.setDepthMode(render.DepthMode.Normal)
+end
+
 function draw3d.drawTrace(trace, y)
   if not trace or #trace < 2 then return end
   render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
