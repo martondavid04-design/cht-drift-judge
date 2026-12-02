@@ -94,6 +94,20 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   a telepített app szerveren), így a szerver újraindítása után is megvan. A script 5 percig
   gyorsítótárazza, új futásnál törli; a program percenként kéri, amíg a fül nyitva van.
 
+- 0.4.3 – Discord (B05): a táblázat scriptje két webhookra küld (Script Properties `DISCORD_TOP`,
+  `DISCORD_EVENT`; beállítás: `?key=…&action=discord&do=set&kind=top|event&url=…`, `do=status|test|top|event|preview`):
+  a TOP 5 pályánként egy, szerkesztett üzenet (ha egy futás bekerül), a jelenlegi verseny versenyenként
+  egy üzenet (kvali-táblázat → csaták, még versenyben, kiesők → végeredmény). Dobogó-kép: Chart.js a
+  QuickChart-on (`dcPodiumChart_`), hiba esetén kép nélkül. Állapot: `dc_top_<hash>`, `dc_ev_<id>`.
+  `ev.discord = false` → törli az üzenetet. Helyezések: `bracket.standings` (a script `dcStandings_`
+  ugyanígy, ha a verseny a 0.4.3 előtti programból jött).
+- 0.4.3 – D51: távoli autónál az első kerekek érintési pontja a kormányzás szerint
+  (`telemetry.fixRemoteWheels`, `telemetry.remoteWheel = { r = 0.10, c = 0.05, out = 0.03, maxAngle = 50 }`):
+  a kerékszög az első tengely mozgásiránya (sebesség + perdület), a pont egy forgáspont körül fordul.
+  A 2026-12-01-i párokon a TNG-távolság 0,10 m helyett ±0,03 m. Elemzés: `?key=…&action=pairs&since=…`.
+- 0.4.3: egyedi munkamenet-azonosító (eddig a véletlen rész minden gépen ugyanaz volt); a
+  `telemetry&run=` mellé `&driver=` / `&judge=` / `&file=`.
+
 ## Szerepek a szerveren (0.3.15)
 
 - Minden gép, amin az online script fut, elküldi a saját Steam ID-ját (`cht.driftjudge.hello.v1`);
@@ -144,6 +158,6 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_042.py` – offline tesztek CSP-csonkkal;
-  `node tests/gs_top.js` – az adattáblázat-script TOP listája
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_043.py` – offline tesztek CSP-csonkkal;
+  `node tests/gs_top.js`, `node tests/gs_discord.js` – az adattáblázat-script TOP listája és Discord-része
   (`pip install lupa`)

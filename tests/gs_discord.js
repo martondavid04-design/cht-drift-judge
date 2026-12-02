@@ -198,6 +198,11 @@ discordMode = 'ok';
 check(G.dcAfterEvent_(evMsg(ev)) === 'elküldve', '…és utána elmegy');
 const stat = G.discordAdmin_({ do: 'status' });
 check(stat.ok && stat.event.indexOf('987654321') > 0 && stat.messages >= 2, 'állapot: mindkét webhook és az üzenetek');
+const old = JSON.parse(JSON.stringify(ev));
+delete old.standings;
+const po = G.dcEventPayload_(old);
+check(po.payload.embeds[0].description.indexOf('🥇 **Emil** – Győztes\n🥈 **Anna** – Döntő\n🥉 **Béla** – Elődöntő') > 0 && po.payload.embeds[0].description.indexOf('4.     Dani') > 0,
+  'régi (0.4.3 előtti) versenynél a script maga számolja a helyezéseket – ugyanaz');
 const prev = G.discordAdmin_({ do: 'preview', kind: 'top', track: TRACK, layout: 'Alap' });
 check(prev.ok && prev.payload.embeds[0].title.indexOf('TOP 5') > 0, 'előnézet küldés nélkül');
 

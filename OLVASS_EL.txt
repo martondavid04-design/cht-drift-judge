@@ -1,9 +1,11 @@
-CHT DRIFT JUDGE – 0.4.2 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés)
+CHT DRIFT JUDGE – 0.4.3 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés, Discord)
 CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.4.2-ben (a néző / bíró gépén is a pilóta gépével egyező pont; TOP 5 lista, ami a szerver
+  0. Új a 0.4.3-ban (Discord: TOP 5 és a jelenlegi verseny dobogó-képpel; Állás / Végeredmény nézet;
+     a néző gépén a touch and go is egyezik a pilótáéval), a 0.4.2-ben (a néző / bíró gépén is a
+     pilóta gépével egyező pont; TOP 5 lista, ami a szerver
      újraindítása után is megmarad; kisebb szerkesztőpontok; minimális tempó gyorsgombok; javítás:
      élesítés visszavonása), a 0.4.1-ben (ágrajz és nagy
      kvali-táblázat a közvetítésen, a versenyigazgató választja a közvetítői képet; a pilóták gépe is
@@ -23,13 +25,57 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T78)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T83)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
 
 
-0. ÚJ A 0.4.2-BEN (a kérdések válaszai alapján)
+0. ÚJ A 0.4.3-BAN (a kérdések válaszai alapján, 2026-12-02)
+-------------------------------------------------------------
+  • DISCORD (B05: „Legyen egy toplista, ami a valaha volt legjobb 5-öt mutatja folyamatos frissítéssel.
+    Legyen külön egy jelenlegi kör, az adott kört ki nyerte és ki hányadik volt. Csinálj webhookot.
+    2 külön legyen a top és a jelenlegi verseny.”) – két külön üzenet, két webhookon (lehet két
+    csatorna vagy egy):
+    – TOP 5: pályánként (pálya + pályaterv) egy üzenet a csatornán, amit a program szerkeszt, ahányszor
+      egy futás bekerül a legjobb 5 közé (a pilóta saját gépének eredménye, szerveren, nullás és bírói
+      levonás nélkül – ugyanaz, mint a Versenyzők fül TOP 5-je). Benne: 🥇🥈🥉 4. 5., pont, Line / Angle /
+      Stílus, mikor, melyik autóval, és egy dobogó-kép (az első három). Új pályán új üzenet indul.
+    – Jelenlegi verseny: versenyenként egy üzenet, ami a verseny minden változásakor frissül:
+      kvalifikációban a kvali-táblázat, a táblában az eddigi csaták („Elődöntő: A › B”), ki van még
+      versenyben, ki esett ki hányadikként; a végén „Végeredmény”: 🥇🥈🥉 és a teljes sorrend
+      (4. hely és lejjebb, kvali-helyezéssel), dobogó-képpel.
+    – A dobogó-kép nem „AI-képgenerálóval” készül (az nem írná ki pontosan a neveket), hanem egy
+      rajzolóval (QuickChart): arany / ezüst / bronz dobogó, középen az 1., rajta a nevek és a pont
+      (TOP) vagy a helyezés (verseny). Ha a rajzoló épp nem elérhető, az üzenet kép nélkül megy el.
+    – Beállítás: két webhook kell. Discordon: a csatorna fogaskereke (Csatorna szerkesztése) →
+      Integrációk → Webhookok → Új webhook → nevet adni (pl. „CHT TOP 5”) → Webhook URL másolása; a
+      másik csatornán ugyanígy („CHT Verseny”). A két címet küldjétek el nekünk (vagy a táblázat
+      scriptjének Script Properties-ébe: DISCORD_TOP és DISCORD_EVENT) – beállítás után próbaüzenet
+      érkezik mindkét csatornára. A webhook címe titkos: aki ismeri, írhat a csatornára.
+    – Verseny fül → Beállítások → „Discord: az állás és a végeredmény a csatornára” (alapból be).
+      Próbaversenynél kapcsoljátok ki: a már elküldött üzenet is törlődik.
+    Teszt: T79, T80.
+  • VERSENY FÜL – ÁLLÁS / VÉGEREDMÉNY nézet: ki hányadik (győztes, döntős, aztán körönként a kiesők a
+    kvalifikációs helyük szerint – amíg a kör tart: tól–ig, pl. 5–8.), „Másolás (Discord / Facebook)”.
+    T81.
+  • NÉZŐ GÉPE = PILÓTA GÉPE, 2. rész (D51: „volt 0,3 pont az eltérés, de 4,2 pontos eltérést is
+    produkált”): a 2026-12-01-i 60 párból (ugyanaz a futás a pilóta és egy bíró gépén) az átlagos
+    eltérés 1,2 pont volt, a nagyok (−2,5…−4,2 pont, 9 futás) mind egy touch and go zónából jöttek. Ok:
+    egy másik gépen vezetett autó első kerekeinek helye nem követi a kormányzást (a kerékagynál marad),
+    pedig driftben ellenkormánnyal a gumi érintési pontja 6–12 cm-t mozdul – a TNG pedig lépcsőben
+    pontoz (pl. 0,70 m-en belül 100%, fölötte 66%), így 10 cm egy lépcsőnyi, kb. 3,3 pont. A 0.4.3 a
+    kormányzott kerék érintési pontját az első tengely mozgásából számolja: ugyanazon a 10 futáson a
+    TNG-távolság 10 cm helyett ±1–3 cm-re egyezik a pilóta gépével. T82.
+  • VERSENYZŐK FÜL: a néző / bíró gépén pontozott futás mellett „Δ” – mennyivel tér el ugyanannak a
+    futásnak a pilóta gépén mért eredményétől (ráállva: Line / Angle / Stílus és pályaelhagyás
+    külön). T83.
+  • JAVÍTÁS: a futás-azonosítók gépenként egyediek (eddig az ugyanabban a másodpercben induló gépek –
+    a szerverre egyszerre belépők – ugyanazt kaphatták; a táblázatban a felvétel így rossz futáshoz
+    kerülhetett).
+
+
+ÚJ A 0.4.2-BEN (a kérdések válaszai alapján)
 ------------------------------------------------
   • A NÉZŐ / BÍRÓ GÉPÉN IS UGYANANNYI PONT, MINT A PILÓTÁÉN (D18: „általában 4 pont különbség”).
     Az ok megvan: egy másik gépen vezetett autó sebessége a hálózatról jön, és nem illik az autó
@@ -237,7 +283,7 @@ JAVÍTÁS A 0.3.13-BAN
     szerverről kapott mellett külön fut, és a saját (régi) verziószámát mutatja. A program most szól
     érte (üdvözlő üzenet, fő ablak, Beállítások). Teendő: kilépés után az
     assettocorsa\apps\lua\CHT_DriftJudge mappát nevezd át (pl. _CHT_DriftJudge-ra), vagy telepítsd
-    a legújabbat (GitHub: dist\CHT_DriftJudge_v0.4.2.zip). A 0.3.8-tól a telepített app szól a
+    a legújabbat (GitHub: dist\CHT_DriftJudge_v0.4.3.zip). A 0.3.8-tól a telepített app szól a
     szerverről kapottnak, és az ilyenkor csendben marad.
   • HA NINCS PÁLYATERV A SZERVEREN ehhez a pályához, a fő ablak tetején és a gombon is kiírja (zónák
     nélkül a program nem pontoz). A pályatervet a Pálya fül „Másolás” gombjával lehet elküldeni.
@@ -564,7 +610,7 @@ Content Manager ajánlott.
 
 A játékban a jobb oldali app-sávban két ablak jelenik meg:
   • CHT Drift Judge – a fő ablak (Élő, Eredmény, Futások, Pálya, Beállítások fülek).
-    A fejlécében látszik a verzió: v0.4.2 – ha nem ezt látod, a régi verzió fut.
+    A fejlécében látszik a verzió: v0.4.3 – ha nem ezt látod, a régi verzió fut.
   • CHT Drift HUD   – részletes kijelző: szög középről (bal / jobb), sebesség, fokozat,
     fordulatszám, kormányállás, gáz, fék, kézifék, kuplung, hajtás (van / nincs) és
     kerékkipörgés, zóna, hibák, utolsó pont. A HUD ablak fejlécében lévő fogaskerékkel
@@ -706,8 +752,8 @@ fejlécén látszik, kész-e. Ami hiányzik vagy hibás, az a Teendők panelen i
 4. TESZTELÉSI TERV – PONTOS LÉPÉSEK
 -----------------------------------
 ELŐKÉSZÜLETEK (minden tesztelőnél, egyszer):
-  1. Telepítsd a 0.4.2-t, és nézd meg, hogy a fő ablak fejlécében v0.4.2 látszik (a szerveren a
-     szerverről kapott változat fejlécében „v0.4.2 · online”).
+  1. Telepítsd a 0.4.3-at, és nézd meg, hogy a fő ablak fejlécében v0.4.3 látszik (a szerveren a
+     szerverről kapott változat fejlécében „v0.4.3 · online”).
   2. Beállítások fül → ha a fül neve „Beállítások (… mód.)”, nyomd meg a „Mind vissza
      alapra” gombot (és utána az „Igen, mind vissza alapra”-t). Így mindenki ugyanazzal a
      beállítással tesztel, és az eredmények összevethetők. Ha egy teszt kifejezetten
@@ -990,7 +1036,7 @@ T50 – A program a szerverről (10 perc, a PrikezsiaGang szerveren)
   bejegyzés, próbáld ki.
   Elvárt: belépéskor az üzenet a gyorsbillentyűkkel, az első belépéskor a fő ablak magától
   megnyílik, a HUD látszik, zárt fő ablaknál a képernyő tetején a „CHT Drift Judge” gomb; a
-  fejlécben „v0.4.2 · online”; az ablakok
+  fejlécben „v0.4.3 · online”; az ablakok
   megnyílnak, mozgathatók; kilépés és újbóli belépés után ugyanott vannak.
   Írd fel: a CSP verziót; mit mutat az „Online változat és szerver” szekció minden sora (főleg a
   Steam ID és az „Üzenetek a szerveren” sor); hiba esetén a custom_shaders_patch.log-ot.
@@ -1184,6 +1230,33 @@ T78 – TOP 5 a szerver újraindítása után (0.4.2, D40; bíró gépe)
   bekerül, a vágólapon „TOP 5 – … 1. név – pont (Line … / Angle … / Stílus …) …”. Írjátok meg, mi
   hiányzik belőle (pl. több hely, autónként külön lista, a közvetítői HUD-on is).
 
+T79 – Discord: TOP 5 (0.4.3, B05; a webhookok beállítása után)
+  Lépések: egy pilóta menjen egy jó futást (ami bekerül a pálya TOP 5-jébe); nézzétek a TOP csatornát.
+  Elvárt: 1 percen belül megjelenik (vagy frissül) a „🏆 TOP 5 – <pálya> · <pályaterv>” üzenet a
+  dobogó-képpel; egy gyengébb futásra nem változik; egy új első helyre ugyanaz az üzenet frissül
+  (nem jön új). Írjátok meg, mi legyen még rajta / mi ne.
+
+T80 – Discord: a jelenlegi verseny (0.4.3, B05)
+  Lépések: Verseny fül → új (próba)verseny 2–4 pilótával; kvalifikáció, tábla, a döntő végéig.
+  Utána Beállítások → „Discord” kikapcsolása.
+  Elvárt: a verseny-csatornán egy üzenet, ami a kvalifikáció alatt a kvali-táblázatot mutatja, a
+  táblában a csatákat („Elődöntő: A › B”), a végén „Végeredmény” 🥇🥈🥉 + a teljes sorrend és a
+  dobogó-kép; kikapcsolás után az üzenet eltűnik.
+
+T81 – Állás / Végeredmény nézet (0.4.3)
+  Lépések: Verseny fül → „Állás” (a végén „Végeredmény”) → „Másolás (Discord / Facebook)”, beillesztés.
+  Elvárt: győztes 1., döntős 2., a többiek körönként a kvali-helyük szerint; kör közben „5–8.”.
+
+T82 – Néző gépe = pilóta gépe, touch and go (0.4.3, D51; 2 gép)
+  Lépések: olyan pályán, ahol van TNG zóna, a pilóta menjen 5 futást, a bíró kövesse a kamerával.
+  Elvárt: a TNG zóna pontja (Eredmény fül / zónák) a két gépen ugyanaz a lépcső, a futás pontja
+  legfeljebb ~1 ponttal tér el. Ha mégis nagyobb, a Versenyzők fülön a Δ-ra állva látszik, miben.
+
+T83 – Versenyzők fül: Δ (0.4.3)
+  Lépések: bíróként kövessetek egy pilótát 3 futáson át; Versenyzők fül → a pilóta ▸ gombja.
+  Elvárt: a „ez a gép (néző)” sorok mellett „Δ …” (narancs, ha legalább 1 pont), ráállva a pilóta
+  gépének pontja és az eltérés részpontonként.
+
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 
 T15 – Harmadik egykerekes = nullás kör (1 futás)
@@ -1345,7 +1418,7 @@ a küszöböket, a pontozási arányt és a zónák távolságait.
 7. TESZTJEGYZŐKÖNYV (minta – másold ki egy jegyzetbe vagy táblázatba)
 ---------------------------------------------------------------------
 Tesztelő neve: ............   Dátum: ............   Pálya: ............   Autó: ............
-Kormány / pedál: ............   App verzió (fejléc): v0.4.2   CSP verzió: ............
+Kormány / pedál: ............   App verzió (fejléc): v0.4.3   CSP verzió: ............
 
 Teszt | Futás ideje (Eredmény fül) | Mit csináltam | Mit várt a bíró | Mit mutatott a program | Megjegyzés
 ------+----------------------------+---------------+-----------------+------------------------+-----------

@@ -559,11 +559,13 @@ function dcPodiumChart_(title, subtitle, top) {
   const places = idx.map(function (i) { return String(i + 1); });
   const h = { 0: 3.0, 1: 2.25, 2: 1.6 };
   const colors = { 0: '#E8B923', 1: '#B8C1CB', 2: '#C47A3D' };
+  // a long name gets a smaller font, so it stays above its own step
+  const fs = names.map(function (n) { return n.length > 22 ? 16 : (n.length > 18 ? 19 : (n.length > 14 ? 21 : 24)); });
   return "{ type: 'bar', data: { labels: " + J(places) + ", datasets: [{ data: " + J(idx.map(function (i) { return h[i]; })) +
     ", backgroundColor: " + J(idx.map(function (i) { return colors[i]; })) + ", borderWidth: 0, datalabels: { labels: {" +
     " place: { anchor: 'start', align: 'end', offset: 14, color: 'rgba(20,20,24,0.55)', font: { size: 72, weight: 'bold' }," +
     " formatter: function (v, ctx) { return " + J(places) + "[ctx.dataIndex]; } }," +
-    " name: { anchor: 'end', align: 'end', offset: 8, color: '#FFFFFF', textAlign: 'center', font: { size: 24, weight: 'bold' }," +
+    " name: { anchor: 'end', align: 'end', offset: 8, color: '#FFFFFF', textAlign: 'center', font: function (ctx) { return { size: " + J(fs) + "[ctx.dataIndex], weight: 'bold' }; }," +
     " formatter: function (v, ctx) { return [" + J(names) + "[ctx.dataIndex], " + J(lines) + "[ctx.dataIndex]]; } } } } }] }," +
     " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: 0 } }, legend: { display: false }," +
     " title: { display: true, text: " + J([String(title).slice(0, 70), String(subtitle).slice(0, 90)]) + ", fontColor: '#FFFFFF', fontSize: 26, padding: 24 }," +
@@ -646,9 +648,52 @@ function dcAfterRun_(m) {
 
 // Verseny --------------------------------------------------------------------------------------------
 function dcStageName_(e) { return e.stage || ''; }
+// A helyezések, ha a verseny a 0.4.3 előtti programból jött (nincs benne standings) – ugyanaz, mint a
+// program bracket.standings-e: győztes, döntős, aztán körönként a kiesők a kvalifikációs helyük szerint.
+function dcStandings_(ev) {
+  if (ev.standings && ev.standings.length) return ev.standings;
+  const quali = (ev.quali && ev.quali.table) || [];
+  const qplace = {};
+  quali.forEach(function (q) { if (q.place) qplace[q.name] = q.place; });
+  const qp = function (n) { return qplace[n] || 999; };
+  const out = [], placed = {};
+  const rounds = (ev.bracket && ev.bracket.rounds) || [];
+  const winner = function (b) { return b && b.winner ? (b.winner === 'a' ? b.a : b.b) : null; };
+  const loser = function (b) { return b && b.winner ? (b.winner === 'a' ? b.b : b.a) : null; };
+  if (rounds.length) {
+    const champ = winner(rounds[rounds.length - 1].battles[0]);
+    if (champ) { out.push({ place: 1, name: champ, stage: 'Győztes', quali: qplace[champ] }); placed[champ] = true; }
+    for (let r = rounds.length - 1; r >= 0; r--) {
+      const round = rounds[r];
+      const losers = [];
+      let done = true, real = 0;
+      (round.battles || []).forEach(function (b) {
+        if (!b.bye && (b.a || b.b)) {
+          if (b.a && b.b) real++;
+          if (b.winner && b.a && b.b) losers.push(loser(b)); else done = false;
+        } else if (!b.bye && !b.a && !b.b) done = false;
+      });
+      losers.sort(function (x, y) { return qp(x) - qp(y) || String(x).toLowerCase().localeCompare(String(y).toLowerCase()); });
+      const first = round.battles.length + 1;
+      const last = first + Math.max(real, losers.length) - 1;
+      const stage = r === rounds.length - 1 ? 'Döntő' : (round.name || ('Top ' + round.battles.length * 2));
+      losers.forEach(function (n, i) {
+        const e = { name: n, stage: stage, quali: qplace[n] };
+        if (done || first === last) e.place = first + i; else e.range = first + '–' + last;
+        out.push(e); placed[n] = true;
+      });
+    }
+    rounds.forEach(function (round) { (round.battles || []).forEach(function (b) { [b.a, b.b].forEach(function (n) { if (n && placed[n] === undefined) placed[n] = false; }); }); });
+  }
+  const inBracket = Object.keys(placed).length;
+  quali.filter(function (q) { return q.place && placed[q.name] === undefined; }).sort(function (a, b) { return a.place - b.place; })
+    .forEach(function (q, i) { out.push({ place: inBracket + i + 1, name: q.name, stage: 'Kvalifikáció', quali: q.place }); });
+  quali.forEach(function (q) { if (q.status === 'out' && placed[q.name] === undefined) out.push({ name: q.name, stage: 'Kvalifikáció', out: true, why: q.why }); });
+  return out;
+}
 function dcEventPayload_(ev) {
   const quali = (ev.quali && ev.quali.table) || [];
-  const st = ev.standings || [];
+  const st = dcStandings_(ev);
   const medal = ['🥇', '🥈', '🥉'];
   const head = [];
   const name = String(ev.name || 'CHT verseny').slice(0, 120);
