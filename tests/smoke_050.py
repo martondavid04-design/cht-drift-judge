@@ -380,8 +380,87 @@ def pilot_screen():
     check(abs(C.personalBest(app) - 85.5) < 1e-9, 'a csúcs elmentve a beállításokba (pályánként / pályatervenként)')
     check(not errors(g), 'nincs hiba')
 
+
+def broadcast_features():
+    print('Közvetítés: pontkártya, élő pont, élő közelség a chase gépéről, TOP 5, Most / Készül (F15, F16, F19, F20):')
+    L, g, stub, app = app_base(cars=3)
+    fake_clock(L)
+    req(L, 'src/official').clockFn = L.eval('function() return STUB.T end')
+    B = req(L, 'src/ui_broadcast')
+    E = req(L, 'src/event')
+    N = req(L, 'src/netsync')
+    T = req(L, 'src/top')
+    app.settings.ui.role = 'streamer'
+    app.settings.ui.broadcastHud = True
+    # the TOP 5 of the track from the data sheet
+    url = T.url(T.track(), app.layout.name, 0, 5)
+    stub.webResponses[url] = json.dumps({'ok': True, 'top': [{'name': 'Béla', 'final': 91.234, 'line': 58, 'angle': 16, 'style': 17.2, 'time': 't', 'car': 'E36', 'runs': 3}],
+                                         'drivers': 1, 'runs': 3, 'cars': ['E36', 'RX-8']})
+    stub.sim.focusedCar = 1
+    draw = g.script.windowBroadcast
+    for _ in range(3):
+        stub.frameStep(1 / 60)
+        draw(0.016)
+    advance(stub, 1)
+    draw(0.016)
+    check(B.lastScreen == 'solo' and B.lastPanels.top is True, 'szabad edzésben (nincs verseny) a TOP 5 kicsiben látszik (automatikus)')
+    check(T.list is not None and T.list[1].name == 'Béla' and lua_list(T.cars) == ['E36', 'RX-8'], 'a TOP 5 és az autók listája megjött')
+    # the followed car's run: live points while it runs, then the card
+    v = 60 / 3.6
+    z, t = -10.0, 0.0
+    live_seen = False
+    while z < 140:
+        a = 35 + 3 * math.sin(t * 2.0)
+        if z < 22:
+            a = min(a, 35) * min(1.0, max(0.0, (z + 10) / 25))
+        stub.placeCar(1, 2.0, z, -math.radians(a), 60, a)
+        stub.frameStep(1 / 60)
+        if app.judge.state == 'judging' and int(z) % 20 == 0:
+            draw(0.016)
+            live_seen = live_seen or B.lastPanels.live is True
+        z += v / 60
+        t += 1 / 60
+    for _ in range(30):
+        stub.placeCar(1, 2.0, z, 0, 0, 0)
+        stub.frameStep(1 / 60)
+    check(live_seen, 'futás közben: ÉLŐ PONT (a zónák pontja eddig)')
+    draw(0.016)
+    check(B.lastPanels.card is True and B.lastPanels.live is None, 'a futás után: pontkártya')
+    receive_run(L, N, 1, 7, 77.777, 50, 12, 15.777)
+    draw(0.016)
+    vv = app.officialView(app.lastResult)
+    check(vv.source == 'official' and abs(vv.final - 77.777) < 1e-6, 'a kártyán a hivatalos (a pilóta gépének) pontja: 77.78')
+    advance(stub, 9)
+    draw(0.016)
+    check(B.lastPanels.card is None, '8 mp után a kártya eltűnik')
+    # TOP 5 in big (the director's choice / own setting)
+    app.settings.ui.broadcastScreen = 'top'
+    draw(0.016)
+    check(B.lastScreen == 'top', 'TOP 5 nagyban (képernyő: „TOP 5”)')
+    app.settings.ui.broadcastScreen = 'director'
+    # live proximity from the chase's own PC (F19)
+    stub.deliverFrom(2, 'cht.driftjudge.prox.v1', L.table_from({'eventId': 'v1', 'battle': 'r1b1', 'run': 1, 'd': 2.5, 'contacts': 0}))
+    d, c, src = E.proxNow()
+    check(abs(d - 2.5) < 1e-6 and src == 'chase', 'élő közelség a chase gépéről: 2,5 m')
+    advance(stub, 1.5)
+    d, c, src = E.proxNow()
+    check(src is None, '1 mp után régi: nem használja (a saját mérés jön, ha van)')
+    # the chase pilot's PC sends it
+    ok = E.sendProx('r1b1#2', 3.25, 1)
+    msgs = sent_with(stub, 'cht.driftjudge.prox.v1')
+    check(ok and msgs and abs(msgs[-1].d - 3.25) < 1e-6 and msgs[-1].run == 2 and msgs[-1].battle == 'r1b1', 'a chase gépe küldi (csata, futás, távolság)')
+    # Most / Készül on the broadcast (F04) – here this PC directs (a streamer PC gets it in the call message)
+    app.settings.ui.role = None
+    E.create('Teszt verseny')
+    E.drawOrder(L.eval('function() return 0.1 end'), L.table_from(['Pilóta 1', 'Pilóta 2']))
+    now, nxt = B.orderNames(app)
+    check(now is not None and nxt is not None and {now, nxt} == {'Pilóta 1', 'Pilóta 2'}, 'a közvetítésen: MOST %s · KÉSZÜL %s' % (now, nxt))
+    draw(0.016)
+    check(B.lastPanels.order is True, 'a Most / Készül sáv kirajzolva')
+    check(not errors(g), 'nincs hiba')
+
 # ---------------------------------------------------------------------------------------------------
-SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen]
+SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features]
 
 
 def main():

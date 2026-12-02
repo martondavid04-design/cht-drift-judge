@@ -34,7 +34,7 @@ E.myVotes = {}             -- ['<battle>#p<pair>'] = 'a' | 'b' | 'omt' sent from
 E.trackMine = nil          -- 'lead' | 'chase' when this PC's own car is in the measured run (0.4.1)
 E.pending = {}             -- director: pilots' measurements that came before the run was recorded
 E.decidedAt = {}           -- [battle] = clock() when its decision was seen here (broadcaster HUD)
-E.screens = { 'auto', 'battle', 'bracket', 'quali' }
+E.screens = { 'auto', 'battle', 'bracket', 'quali', 'top' }
 E.messages = {}            -- short log of what happened (UI)
 E.fetch = { state = 'none' }
 E.saveDelay = 2            -- s: changes are sent together
@@ -806,8 +806,8 @@ local phaseNames = { [0] = 'idle', 'armed', 'running', 'review', 'voting', 'deci
 
 -- (names go as server slots – the same on every PC – so a long or accented name is never cut in two;
 -- the director as a short fingerprint of the name; screen = what the broadcaster HUD should show)
-local screenCodes = { auto = 0, battle = 1, bracket = 2, quali = 3 }
-local screenNames = { [0] = 'auto', 'battle', 'bracket', 'quali' }
+local screenCodes = { auto = 0, battle = 1, bracket = 2, quali = 3, top = 4 }
+local screenNames = { [0] = 'auto', 'battle', 'bracket', 'quali', 'top' }
 local function liveLayout()
   local S = ac.StructItem
   return { S.key('cht.driftjudge.evt.v1'), eventId = S.string(24), rev = S.uint32(), director = S.uint32(), battle = S.string(8),

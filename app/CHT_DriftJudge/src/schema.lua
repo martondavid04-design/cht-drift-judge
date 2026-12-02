@@ -22,6 +22,7 @@ schema.uiDefaults = {
   showCarPoint = false, autoOpenResult = true, saveAborted = false, carMode = 'auto', todoMode = 'panel',
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
+  broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true,
 }
 
 schema.groups = {
@@ -323,7 +324,16 @@ schema.items = {
   { key = 'broadcastScreen', store = 'ui', group = 'display', kind = 'combo', impact = 'display',
     label = 'Mit mutasson a közvetítői HUD', desc = 'A versenyigazgató szerint: amit a Verseny fülön a versenyigazgató választ (Automatikus / Csata / Ágrajz / Kvali-táblázat). Automatikus: csata közben a párosítás és a két autó, a döntés után 10 mp-cel a teljes ágrajz; kvalifikációban a követett autó és a kvali-táblázat.',
     effect = 'a közvetítői HUD', options = { { 'director', 'A versenyigazgató szerint' }, { 'auto', 'Automatikus' }, { 'battle', 'Csata (párosítás, két autó)' },
-      { 'bracket', 'Ágrajz (teljes tábla)' }, { 'quali', 'Kvali-táblázat (nagyban)' } }, keywords = 'stream ágrajz tábla bracket képernyő' },
+      { 'bracket', 'Ágrajz (teljes tábla)' }, { 'quali', 'Kvali-táblázat (nagyban)' }, { 'top', 'TOP 5 (nagyban)' } }, keywords = 'stream ágrajz tábla bracket képernyő top' },
+  { key = 'broadcastTopMode', store = 'ui', group = 'display', kind = 'combo', impact = 'display',
+    label = 'TOP 5 a közvetítői HUD-on', desc = 'A pálya 5 legjobbja (a közös adattáblázatból) bal oldalt lent, a követett autó alatt. Automatikus: ha nincs verseny (szabad edzés); verseny közben a kvali-táblázat a fontosabb. Nagyban: a versenyigazgató „TOP 5” képe.',
+    effect = 'a közvetítői HUD', options = { { 'auto', 'Automatikus (verseny nélkül)' }, { 'on', 'Mindig' }, { 'off', 'Soha' } }, keywords = 'stream top pályacsúcs rekord' },
+  { key = 'autoCamera', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Kamera magától a csatára (bírók, közvetítő)', desc = 'Ha a versenyigazgató élesít egy tandem futást, a kamera magától vált: a verseny 1. bírója a leadre, a 2. a chase-re (A13), a közvetítő gépe a leadre. Ha a saját autód a csatában van, nem vált.',
+    effect = 'a kamera', keywords = 'kamera bíró közvetítő focus' },
+  { key = 'battleLines', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Tandem nyomvonalak a pályán (bírók)', desc = 'A legutóbbi tandem futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő futás indulásáig – látszik, követte-e a chase a lead vonalát.',
+    effect = 'a pályán látható rajz', keywords = 'nyomvonal vonal tandem lead chase' },
   { key = 'broadcastQuali', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kvali-táblázat a közvetítői HUD-on', desc = 'Kvalifikáció alatt a jobb oldalon a rangsor (az első 16). Tandem csata alatt nem látszik.',
     effect = 'a közvetítői HUD', keywords = 'stream rangsor tabella' },

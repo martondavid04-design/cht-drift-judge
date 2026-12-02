@@ -14,6 +14,7 @@ local geom = require('src/geom')
 local Live = require('src/ui_live')
 local bracket = require('src/bracket')
 local telemetry = require('src/telemetry')
+local Top = require('src/top')
 
 local B = {}
 
@@ -122,10 +123,12 @@ local function carPanel(app, o, k, x, y, idx, role)
 end
 
 -- Proximity meter (0–8 m: green up to 3 m, yellow 3–4 m, orange above – A14 / A17).
-local function proximity(o, k, d, contacts, pass)
+local function proximity(o, k, d, contacts, pass, source)
   local x, y, w, h = 660, 960, 600, 92
   rect(o, k, x, y, w, h)
   textC(o, k, 'KÖZELSÉG', 13, x + w / 2, y + 8, U.col.dim, true)
+  -- F19: measured on the chase's own PC (exact) – else on this PC
+  if source == 'chase' then textR(o, k, 'a chase gépéről', 11, x + w - 12, y + 8, U.col.dim) end
   local col = d == nil and U.col.dim or (d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange))
   textC(o, k, d and string.format('%.1f m', d) or '–', 30, x + w / 2, y + 24, col, true)
   local bx, by, bw, bh = x + 20, y + 66, w - 40, 10
@@ -315,7 +318,171 @@ function B.drawQualiBig(app, o, k)
   return true
 end
 
--- Which screen to show now: 'battle' | 'bracket' | 'quali' | 'solo'.
+-- 0.5.0 -----------------------------------------------------------------------------------------------------
+local function clockNow(app) local E = app.event return ((E and E.clockFn) or os.clock)() end
+
+-- F04: „MOST / KÉSZÜL” of the qualifying order (the director's call, or the order of the competition).
+function B.orderNames(app)
+  local E = app.event
+  if not E or not E.ev then return nil, nil end
+  local c = E.call
+  if c and c.kind == 'quali' and not E.isDirector() then return c.nowName, c.nextName end
+  if E.orderNow then return E.orderNow() end
+  return nil, nil
+end
+
+local function orderStrip(app, o, k)
+  local now, nxt = B.orderNames(app)
+  if not now then return end
+  local x, y, w, h = 660, 74, 600, 44
+  rect(o, k, x, y, w, h)
+  frame(o, k, x, y, w, h, U.col.green)
+  text(o, k, 'MOST', 13, x + 16, y + 6, U.col.dim, true)
+  text(o, k, now, 22, x + 16, y + 16, U.col.green, true)
+  if nxt then
+    textR(o, k, 'KÉSZÜL', 13, x + w - 16, y + 6, U.col.dim, true)
+    textR(o, k, nxt, 18, x + w - 16, y + 20, U.col.yellow, true)
+  end
+end
+
+-- F16: the followed car's points while it runs (zones so far).
+local function liveCounter(app, o, k)
+  local J = app.judge
+  if not J or J.state ~= 'judging' or not app.livePartial then return false end
+  local lp = app.livePartial
+  local x, y, w = 560, 940, 800
+  local zones = lp.zones or {}
+  rect(o, k, x, y, w, 112)
+  frame(o, k, x, y, w, 112, U.col.accent)
+  text(o, k, 'ÉLŐ PONT', 13, x + 16, y + 8, U.col.dim, true)
+  text(o, k, U.t1(lp.sum or 0), 44, x + 16, y + 26, U.col.green, true)
+  local n = #zones
+  if n > 0 then
+    local cw = math.min(120, (w - 220) / n)
+    for i, z in ipairs(zones) do
+      local zx = x + 200 + (i - 1) * cw
+      local frac = (z.maxPoints or 0) > 0 and (z.points or 0) / z.maxPoints or 0
+      local col = (z.points or 0) <= 0 and rgbm(1, 1, 1, 0.12) or U.scoreColor(frac * 100)
+      rect(o, k, zx, y + 30, cw - 8, 40, col, 6)
+      textC(o, k, U.t1(z.points or 0), 15, zx + (cw - 8) / 2, y + 40, (z.points or 0) > 0 and rgbm(0, 0, 0, 1) or U.col.dim, true)
+      textC(o, k, tostring(z.name or i), 11, zx + (cw - 8) / 2, y + 76, U.col.dim)
+    end
+  end
+  return true
+end
+
+-- F15: the result card after a run of the followed car (8 s): points, Line / Angle / Stílus, the zones, the
+-- place in the qualifying. The points are the official ones (the pilot's own PC) as soon as they arrive.
+B.cardSeconds = 8
+local card = { res = nil, at = -100, idx = nil, name = nil }
+local seenRes = nil
+local function noteCard(app, idx, name)
+  local lr = app.lastResult
+  if lr and lr ~= seenRes then
+    seenRes = lr
+    local h = app.resultMeta and app.resultMeta.header or {}
+    local own = (h.carIndex == nil or h.carIndex == 0) and (app.watchedCar or 0) == 0
+    if app.watchedCar == idx or (own and idx == 0) then
+      card = { res = lr, at = clockNow(app), idx = idx, name = name }
+    end
+  end
+end
+
+local function qualiPlace(app, name)
+  local E = app.event
+  if not E or not E.ev then return nil end
+  for _, e in ipairs(E.qualiTable()) do if e.name == name and e.status == 'ok' then return e.place end end
+  return nil
+end
+
+local function resultCard(app, o, k)
+  if not card.res or clockNow(app) - card.at > B.cardSeconds then return false end
+  local res = card.res
+  local v = app.officialView and app.officialView(res) or { final = res.final, zero = res.zeroRun, reason = table.concat(res.zeroReasons or {}, ', ') }
+  local sp = res.split or {}
+  local x, y, w, h = 560, 700, 800, 352
+  rect(o, k, x, y, w, h, rgbm(0.03, 0.035, 0.05, 0.9))
+  frame(o, k, x, y, w, h, v.zero and U.col.red or U.col.green)
+  text(o, k, tostring(card.name or '?'), 30, x + 24, y + 18, U.col.text, true)
+  local place = qualiPlace(app, card.name)
+  if place then textR(o, k, string.format('KVALI %d.', place), 22, x + w - 24, y + 24, U.col.accent, true) end
+  if v.zero then
+    text(o, k, 'NULLÁS KÖR', 56, x + 24, y + 70, U.col.red, true)
+    text(o, k, tostring(v.reason or ''), 18, x + 24, y + 140, U.col.dim)
+    return true
+  end
+  text(o, k, U.t1(v.final), 64, x + 24, y + 64, U.col.green, true)
+  text(o, k, v.source == 'official' and 'hivatalos pont' or 'pont', 14, x + 30, y + 140, U.col.dim)
+  local parts = { { 'LINE', v.line or sp.line, sp.lineMax or 60 }, { 'ANGLE', v.angle or sp.angle, sp.angleMax or 20 }, { 'STÍLUS', v.style or sp.style, sp.styleMax or 20 } }
+  for i, pdef in ipairs(parts) do
+    local py = y + 66 + (i - 1) * 32
+    text(o, k, pdef[1], 14, x + 330, py, U.col.dim, true)
+    hbar(o, k, x + 420, py + 4, 220, 12, (pdef[3] or 0) > 0 and (pdef[2] or 0) / pdef[3] or 0, U.col.accent)
+    textR(o, k, string.format('%s / %s', U.t1(pdef[2] or 0), U.t1(pdef[3] or 0)), 15, x + w - 24, py, U.col.text, true)
+  end
+  -- the zones (as this PC measured them)
+  local zones = res.zones or {}
+  local n = #zones
+  if n > 0 then
+    local cw = math.min(110, (w - 48) / n)
+    for i, z in ipairs(zones) do
+      local zx = x + 24 + (i - 1) * cw
+      local frac = (z.maxPoints or 0) > 0 and (z.points or 0) / z.maxPoints or 0
+      rect(o, k, zx, y + 200, cw - 8, 54, U.scoreColor(frac * 100), 6)
+      textC(o, k, U.t1(z.points or 0), 16, zx + (cw - 8) / 2, y + 210, rgbm(0, 0, 0, 1), true)
+      textC(o, k, tostring(z.name or i), 11, zx + (cw - 8) / 2, y + 232, rgbm(0, 0, 0, 0.8))
+    end
+  end
+  return true
+end
+
+-- F20: the track's TOP 5 from the shared data sheet (small on the solo screen, big as its own screen).
+local function topRows(app)
+  local layoutName = app.layout and app.layout.name or ''
+  pcall(Top.fetch, layoutName)
+  return Top.list or {}, Top.state
+end
+
+local function topPanel(app, o, k, x, y)
+  local rows, state = topRows(app)
+  local n = math.min(5, #rows)
+  local w, h = 330, 56 + math.max(1, n) * 30
+  rect(o, k, x, y, w, h)
+  text(o, k, 'TOP 5 – PÁLYACSÚCSOK', 15, x + 16, y + 12, U.col.accent, true)
+  for i = 1, n do
+    local r = rows[i]
+    local ry = y + 44 + (i - 1) * 30
+    text(o, k, i .. '.', 16, x + 16, ry, i == 1 and U.col.orange or U.col.dim, true)
+    text(o, k, r.name, 16, x + 52, ry, U.col.text, i == 1)
+    textR(o, k, U.t1(r.final), 16, x + w - 16, ry, i == 1 and U.col.green or U.col.text, true)
+  end
+  if n == 0 then text(o, k, state == 'loading' and 'betöltés…' or 'még nincs futás', 14, x + 16, y + 44, U.col.dim) end
+end
+
+function B.drawTopBig(app, o, k)
+  local rows = topRows(app)
+  rect(o, k, 40, 18, 1840, 70)
+  frame(o, k, 40, 18, 1840, 70, U.col.accent)
+  local trackName = ''
+  local okT, tn = pcall(ac.getTrackName)
+  if okT and tn then trackName = tostring(tn) end
+  text(o, k, 'TOP 5 – ' .. (trackName ~= '' and trackName or Top.track()), 30, 64, 34, U.col.text, true)
+  textR(o, k, tostring(app.layout and app.layout.name or ''), 24, 1856, 38, U.col.dim, true)
+  for i = 1, math.min(5, #rows) do
+    local r = rows[i]
+    local y = 150 + (i - 1) * 150
+    rect(o, k, 360, y, 1200, 130, i == 1 and rgbm(0.06, 0.065, 0.085, 0.92) or rgbm(0.03, 0.035, 0.05, 0.86), 10)
+    if i <= 3 then frame(o, k, 360, y, 1200, 130, ({ rgbm(0.91, 0.73, 0.14, 1), rgbm(0.72, 0.76, 0.8, 1), rgbm(0.77, 0.48, 0.24, 1) })[i]) end
+    text(o, k, i .. '.', 54, 390, y + 30, i == 1 and U.col.orange or U.col.dim, true)
+    text(o, k, r.name, 44, 500, y + 22, U.col.text, true)
+    text(o, k, string.format('Line %s · Angle %s · Stílus %s%s', U.t1(r.line), U.t1(r.angle), U.t1(r.style), r.car ~= '' and ('  ·  ' .. r.car) or ''), 20, 500, y + 84, U.col.dim)
+    textR(o, k, U.t1(r.final), 60, 1530, y + 30, i == 1 and U.col.green or U.col.text, true)
+  end
+  if #rows == 0 then text(o, k, 'még nincs futás ezen a pályán', 26, 400, 160, U.col.dim) end
+  return true
+end
+
+-- Which screen to show now: 'battle' | 'bracket' | 'quali' | 'top' | 'solo'.
 function B.screen(app)
   local E = app.event
   local ev = E and E.ev
@@ -325,6 +492,7 @@ function B.screen(app)
   local hasBracket = ev and ev.bracket ~= nil
   if mode == 'bracket' then return hasBracket and 'bracket' or (ev and 'quali' or 'solo') end
   if mode == 'quali' then return ev and 'quali' or 'solo' end
+  if mode == 'top' then return 'top' end
   if mode == 'battle' then return st and 'battle' or (hasBracket and 'bracket' or 'solo') end
   -- automatic
   if st then
@@ -345,8 +513,10 @@ function B.draw(app, o, sw, sh)
   o = o + vec2((sw - 1920 * k) / 2, (sh - 1080 * k) / 2)
   local scr = B.screen(app)
   B.lastScreen = scr
+  B.lastPanels = {}
   if scr == 'bracket' and B.drawBracket(app, o, k) then return end
   if scr == 'quali' and B.drawQualiBig(app, o, k) then return end
+  if scr == 'top' and B.drawTopBig(app, o, k) then return end
   local st = scr == 'battle' and battleState(app) or nil
   if st then
     pairingBar(o, k, st)
@@ -354,8 +524,10 @@ function B.draw(app, o, sw, sh)
     carPanel(app, o, k, 1920 - 360, 160, st.carB, st.leadSide == 'b' and 'LEAD' or (st.leadSide == 'a' and 'CHASE' or nil))
     local E = app.event
     local lv = E.tracker and E.tracker:live() or nil
-    if st.phase == 'armed' or st.phase == 'running' or lv then
-      proximity(o, k, lv and lv.prox, lv and lv.contacts, lv and lv.pass)
+    local d, contacts, source = nil, nil, nil
+    if E.proxNow then d, contacts, source = E.proxNow() end
+    if st.phase == 'armed' or st.phase == 'running' or lv or source then
+      proximity(o, k, d, contacts or (lv and lv.contacts), lv and lv.pass, source)
     end
     if st.winner then
       local wname = st.winner == 'a' and st.a or st.bName
@@ -373,6 +545,7 @@ function B.draw(app, o, sw, sh)
   local idx = app.carIndex and app.carIndex() or 0
   carPanel(app, o, k, 30, 160, idx, nil)
   local name = nameOf(idx)
+  noteCard(app, idx, name)
   local r = lastResultOf(app, name)
   if not r and app.lastResult and app.watchedCar == idx then
     local lr = app.lastResult
@@ -389,7 +562,16 @@ function B.draw(app, o, sw, sh)
   if E and E.ev then
     rect(o, k, 660, 18, 600, 50)
     textC(o, k, tostring(E.ev.name) .. ' · KVALIFIKÁCIÓ', 22, 960, 30, U.col.text, true)
+    orderStrip(app, o, k)
   end
+  -- F20: the track's TOP 5 (Beállítások → Közvetítői HUD: TOP 5; by default when there is no competition)
+  local tm = app.settings.ui.broadcastTopMode or 'auto'
+  local showTop = tm == 'on' or (tm == 'auto' and not (E and E.ev))
+  if showTop then topPanel(app, o, k, 30, 760); B.lastPanels.top = true end
+  if B.orderNames(app) then B.lastPanels.order = true end
+  -- F15 / F16: the result card after the run, the live points during it
+  if resultCard(app, o, k) then B.lastPanels.card = true
+  elseif liveCounter(app, o, k) then B.lastPanels.live = true end
 end
 
 -- Online: a transparent window over the whole screen (no inputs: clicks go to the game).

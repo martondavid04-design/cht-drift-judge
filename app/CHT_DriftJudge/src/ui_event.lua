@@ -247,7 +247,8 @@ local function header(app, E, ev)
     local cur = ev.screen or 'auto'
     for _, sc in ipairs({ { 'auto', 'Automatikus', 'Csata közben a párosítás és a két autó, a döntés után 10 mp-cel az ágrajz; kvalifikációban a kvali-táblázat.' },
       { 'battle', 'Csata', 'A párosítás és a két autó adatai.' }, { 'bracket', 'Ágrajz', 'A teljes tábla a képernyőn (a győztesek zölddel, a mostani csata kiemelve).' },
-      { 'quali', 'Kvali-táblázat', 'A kvalifikáció végeredménye nagyban (legfeljebb 32 sor).' } }) do
+      { 'quali', 'Kvali-táblázat', 'A kvalifikáció végeredménye nagyban (legfeljebb 32 sor).' },
+      { 'top', 'TOP 5', 'A pálya 5 legjobbja a közös adattáblázatból (pl. szünetben).' } }) do
       ui.sameLine(0, 6)
       if U.button((cur == sc[1] and '● ' or '') .. sc[2] .. '##evScr_' .. sc[1], 0, false, sc[3] .. ' A közvetítő gépe ezt követi (ha ott „A versenyigazgató szerint” van beállítva).') then E.setScreen(sc[1]) end
     end
