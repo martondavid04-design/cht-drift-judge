@@ -577,6 +577,57 @@ function draw3d.drawPath(pts, color, byAngle, step)
   render.setDepthMode(render.DepthMode.Normal)
 end
 
+-- F42 (0.5.1): a car's outline for the 3D replay: the four corners (front-left, front-right, rear-right,
+-- rear-left) as a box 0.1–1.1 m above the road, the front edge brighter, a label above.
+local colBox = rgbm(3, 3, 3, 1)
+local colFront = rgbm(4, 3.6, 0.4, 1)
+function draw3d.carBox(c, y, color, label)
+  if not c or #c < 4 then return end
+  color = color or colBox
+  render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
+  for _, h in ipairs({ 0.1, 1.1 }) do
+    for i = 1, 4 do
+      local a, b = c[i], c[i % 4 + 1]
+      line(a.x, y + h, a.z, b.x, y + h, b.z, i == 1 and colFront or color)
+    end
+  end
+  for i = 1, 4 do line(c[i].x, y + 0.1, c[i].z, c[i].x, y + 1.1, c[i].z, color) end
+  if label then
+    v1:set((c[1].x + c[3].x) / 2, y + 1.8, (c[1].z + c[3].z) / 2)
+    render.debugText(v1, label, color, 1)
+  end
+  render.setDepthMode(render.DepthMode.Normal)
+end
+
+-- F52 (0.5.1): another version of the layout over this one: its zone lines and gates in one colour,
+-- the changed / removed zones brighter, with their names. marks = { [zone name] = 'removed' | 'changed' }.
+function draw3d.drawCompare(other, marks, color)
+  if type(other) ~= 'table' then return end
+  color = color or rgbm(3.2, 1.4, 0.1, 1)
+  local strong = rgbm(4, 0.5, 0.2, 1)
+  render.setDepthMode(render.DepthMode.Off)
+  for _, key in ipairs({ 'start', 'judging', 'finish' }) do
+    local g = other.gates and other.gates[key]
+    if g and g.a and g.b then line(g.a.x, (g.a.y or 0) + 0.15, g.a.z, g.b.x, (g.b.y or 0) + 0.15, g.b.z, color) end
+  end
+  for _, z in ipairs(other.zones or {}) do
+    local pts = z.points or {}
+    local m = marks and marks[z.name]
+    local c = m and strong or color
+    for i = 1, #pts - 1 do
+      local a, b = pts[i], pts[i + 1]
+      line(a.x, (a.y or 0) + 0.12, a.z, b.x, (b.y or 0) + 0.12, b.z, c)
+      line(a.x, (a.y or 0) + 0.2, a.z, b.x, (b.y or 0) + 0.2, b.z, c)
+    end
+    if #pts == 1 then draw3d.marker(pts[1], c) end
+    if m and pts[1] then
+      v1:set(pts[1].x, (pts[1].y or 0) + 1.6, pts[1].z)
+      render.debugText(v1, tostring(z.name) .. (m == 'removed' and ' (törölve)' or ' (régi helye)'), c, 0.9)
+    end
+  end
+  render.setDepthMode(render.DepthMode.Normal)
+end
+
 function draw3d.drawTrace(trace, y)
   if not trace or #trace < 2 then return end
   render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)

@@ -543,7 +543,7 @@ def pilot_training():
 
 
 def discord_client():
-    print('A játékból: bejelentés, Facebook-kép, eredmény-weboldal (F22, F24, F28):')
+    print('A játékból: bejelentés, Facebook-kép (F22, F24; a weboldal 0.5.1 óta nincs):')
     L, g, stub, app = app_base(cars=2)
     fake_clock(L)
     L.execute("os.openURL = function(u) STUB.opened = u end")
@@ -561,8 +561,7 @@ def discord_client():
     ok = E.openFacebookImage()
     advance(stub, 1)
     check(ok and stub.opened == 'https://quickchart.io/watermark?mainImageUrl=x', 'Facebook-kép: a böngészőben megnyílik a script adta cím')
-    E.openWebsite('pilot', L.table_from({'name': 'Béla Kiss'}))
-    check(str(stub.opened).endswith('?page=pilot&name=B%C3%A9la%20Kiss'), 'eredmény-weboldal: ?page=pilot&name=… (%s)' % str(stub.opened)[-40:])
+    check(E.openWebsite is None, '0.5.1: nincs eredmény-weboldal (a pilóta-lap, a bírók és az élő állás a játékban és Discordon)')
     V = req(L, 'src/ui_event')
     V.setView('standings')
     for _ in range(2):

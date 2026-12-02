@@ -150,7 +150,13 @@ def broadcast_screens():
     E.setScreen('auto')
     first(E.buildBracket(4))
     b, cur = E.current()
-    check(B.screen(app) == 'battle', 'kiválasztott csata: párosítás és a két autó')
+    check(B.screen(app) == 'next', 'kiválasztott csata az első futás előtt: a „Következő csata” kártya (0.5.1, F48)')
+    stub.cars[0].isConnected = True
+    E.select(b.id)
+    cur = E.ev.current
+    cur.state = 'armed'
+    check(B.screen(app) == 'battle', 'élesítve: párosítás és a két autó')
+    cur.state = 'idle'
     E.setWinner(b, 'a', 'teszt')
     check(B.screen(app) == 'battle', 'a döntés után még a csata (a továbbjutó) látszik…')
     advance(stub, 11)

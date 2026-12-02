@@ -19,8 +19,11 @@ R.sections = {
   -- 0.5.0
   { key = 'training', label = 'Edzés: zónák az utolsó 10 futásban', desc = 'A saját utolsó 10 futásod ezen a pályaterven, zónánként: átlag, legjobb, mennyit vesztesz átlagosan – melyik zónát érdemes gyakorolni (F31).' },
   { key = 'compare', label = 'Összevetés grafikonon', desc = 'Ez a futás és a saját legjobbad (vagy a pálya TOP 1 futása a közös táblázatból): a szög és a sebesség a pálya mentén (F32).' },
+  -- 0.5.1
+  { key = 'replay', label = '3D visszajátszás', desc = 'A futás a pályán: az autó körvonala megy a mért vonalon (a nyom a szög szerint színezve), lejátszás / szünet, sebesség, csúszka – a saját legjobbaddal vagy a TOP 1-gyel együtt is; a legutóbbi tandem futás két autóval (F42). Online is működik.' },
+  { key = 'conditions', label = 'Körülmények', desc = 'Gumi, guminyomás, gumihőmérséklet, fékerő-elosztás, napszak, időjárás, levegő- és aszfalthőmérséklet, tapadás a futás elején (F53).' },
 }
-local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false, training = false, compare = false }
+local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false, training = false, compare = false, replay = false, conditions = false }
 
 function R.sectionState(app)
   local ui_ = app.settings.ui
@@ -44,6 +47,11 @@ local function header(res, meta)
   local title = (h.driver and h.driver ~= '' and h.driver or 'Pilóta') .. (h.car and h.car ~= '' and ('  ·  ' .. h.car) or '')
   U.sectionTitle('Részletes bontás', meta.time or h.time)
   U.text(title .. (meta.layoutName and ('  ·  ' .. meta.layoutName) or ''), 14, U.col.dim)
+  -- 0.5.1 (F53): the conditions in one line
+  if type(h.conditions) == 'table' then
+    local ct = require('src/telemetry').conditionsText(h.conditions, true)
+    if ct ~= '' then U.text(ct, 12, U.col.dim) end
+  end
   if not res.finished then
     ui.textColored('A futás nem a FINISH vonalon ért véget (kézzel lezárva / újrapontozva).', U.col.orange)
   end
@@ -583,6 +591,105 @@ local function compareSection(res, app)
 end
 
 R.trainingSection, R.compareSection = trainingSection, compareSection
+
+-- F42 (0.5.1): the run played back on the track ---------------------------------------------------------------
+local replay3d = require('src/replay3d')
+local colThis, colRef, colLead, colChase = rgbm(0.3, 3, 0.6, 1), rgbm(3, 3, 3, 1), rgbm(0.6, 2.4, 3.2, 1), rgbm(2.2, 1.4, 3.2, 1)
+-- the car's size from the recording's header (aabb), else 4.4 × 1.8 m
+local function carSize(meta)
+  local h = meta and meta.header or {}
+  local sz = h.aabbSize
+  local len, wid = sz and tonumber(sz[3]), sz and tonumber(sz[1])
+  if not (len and len > 2 and len < 8) then len = nil end
+  if not (wid and wid > 1 and wid < 3.5) then wid = nil end
+  return len, wid
+end
+function R.replayThis(res, meta, with, app)
+  local len, wid = carSize(meta)
+  local h = meta and meta.header or {}
+  local name = (h.driver and h.driver ~= '') and h.driver or 'ez a futás'
+  local tracks = { { name = name, color = colThis, pts = replay3d.fromTrace(res.trace), len = len, wid = wid } }
+  -- the zone points beside the car (the layout the run was scored with)
+  local lay = app and (app.resultLayout or app.layout)
+  tracks[1].zones = replay3d.zoneSpans(tracks[1].pts, lay and lay.zones, res.zones)
+  local title = name .. ' – ' .. (res.zeroRun and 'nullás' or U.t1(res.final))
+  if with == 'best' then
+    local pts, best = training.ghost(app)
+    if not pts then return false, 'még nincs tárolt legjobb futásod ezen a pályaterven' end
+    tracks[2] = { name = 'legjobb (' .. U.t1(best) .. ')', color = colRef, pts = replay3d.fromSeries(pts) }
+    title = title .. ' · saját legjobb'
+  elseif with == 'top' then
+    local t1 = training.top1
+    if t1.state ~= 'ok' then training.fetchTop1(app) return false, t1.state == 'loading' and 'a TOP 1 még töltődik, kattints újra' or 'a TOP 1 nem érhető el most' end
+    tracks[2] = { name = 'TOP 1: ' .. tostring(t1.name) .. ' (' .. U.t1(t1.final) .. ')', color = colRef, pts = replay3d.fromSeries(t1.pts) }
+    title = title .. ' · TOP 1'
+  end
+  if #tracks[1].pts < 2 then return false, 'ebben a futásban nincs nyomvonal' end
+  local ok = replay3d.load(tracks, title)
+  return ok, (not ok) and 'nincs mit lejátszani' or nil
+end
+-- the last tandem run: lead and chase on the same clock
+function R.replayTandem(app)
+  local E = app and app.event
+  local lp = (E and E.lastPaths) or (app and app.practice and app.practice.lastPaths)
+  if not lp or not lp.lead or #lp.lead < 2 or not lp.chase then return false, 'még nincs mért tandem futás ezen a gépen' end
+  local t0 = math.min(lp.lead[1] and lp.lead[1].t or 0, lp.chase[1] and lp.chase[1].t or 0)
+  local ok = replay3d.load({
+    { name = 'LEAD ' .. tostring(lp.leadName or ''), color = colLead, pts = replay3d.fromPath(lp.lead, t0) },
+    { name = 'CHASE ' .. tostring(lp.chaseName or ''), color = colChase, pts = replay3d.fromPath(lp.chase, t0) },
+  }, 'tandem: ' .. tostring(lp.leadName or 'lead') .. ' – ' .. tostring(lp.chaseName or 'chase'))
+  return ok, (not ok) and 'nincs mit lejátszani' or nil
+end
+
+local function replaySection(res, meta, app)
+  U.wrapped('A futás a pályán, 3D-ben: az autó körvonala megy a mért vonalon (a nyom a szög szerint színezve, piros → zöld; az eleje sárga), fölötte a szög és a sebesség. Online is működik – az AC visszajátszását csak a telepített app tudja vezérelni. Tipp: szabad kamera (F7) vagy a követett autó kamerája.', 12, U.col.dim)
+  local function go(ok, err)
+    if not ok and app and app.status then app.status('A visszajátszás nem indult: ' .. tostring(err or 'nincs mit lejátszani'), U.col.orange) end
+  end
+  if U.button('Ez a futás##rpThis', 0, not res.trace, 'Ennek a futásnak a lejátszása a pályán.') then go(R.replayThis(res, meta, nil, app)) end
+  ui.sameLine(0, 6)
+  if U.button('+ saját legjobb##rpBest', 0, not res.trace, 'Ez a futás és a tárolt legjobbad (szellemautó, fehér) együtt, mindkettő a saját rajtjától.') then go(R.replayThis(res, meta, 'best', app)) end
+  ui.sameLine(0, 6)
+  if U.button('+ TOP 1##rpTop', 0, not res.trace, 'Ez a futás és a pálya TOP 1 futása (a közös adattáblázatból) együtt.') then go(R.replayThis(res, meta, 'top', app)) end
+  ui.sameLine(0, 6)
+  if U.button('Legutóbbi tandem futás##rpTandem', 0, false, 'A legutóbbi mért tandem futás (verseny vagy tandem edzés): a lead (kék) és a chase (lila) egy időben – látszik a köztük lévő távolság.') then go(R.replayTandem(app)) end
+  if not replay3d.active() then return end
+  ui.offsetCursorY(4)
+  if U.button(replay3d.playing and 'Szünet##rpPause' or 'Lejátszás##rpPlay', 90, false, 'Lejátszás / szünet.') then replay3d.toggle() end
+  for _, sp in ipairs(replay3d.speeds) do
+    ui.sameLine(0, 4)
+    local lbl = sp == 0.25 and '¼×' or (sp == 0.5 and '½×' or string.format('%g×', sp))
+    if U.button((replay3d.speed == sp and '● ' or '') .. lbl .. '##rpSp' .. sp, 0, false, 'Lejátszási sebesség.') then replay3d.setSpeed(sp) end
+  end
+  ui.sameLine(0, 10)
+  if U.button('Bezárás##rpClose', 0, false, 'A visszajátszás vége (az autó eltűnik a pályáról).') then replay3d.clear() return end
+  ui.setNextItemWidth(math.max(200, ui.availableSpaceX() - 20))
+  local t, changed = ui.slider('##rpT', replay3d.t, 0, math.max(0.1, replay3d.dur), replay3d.timeText(replay3d.t) .. ' / ' .. replay3d.timeText(replay3d.dur))
+  if changed then replay3d.pause(); replay3d.seek(t) end
+  U.text(replay3d.title, 12, U.col.text)
+  local z = replay3d.zoneAt(replay3d.tracks and replay3d.tracks[1], replay3d.t)
+  if z then
+    ui.sameLine(0, 12)
+    U.text(replay3d.zoneText(z), 12, U.scoreColor(z.max > 0 and z.points / z.max * 100 or 0), true)
+  end
+end
+R.replaySection = replaySection
+
+-- F53 (0.5.1): the run's conditions ---------------------------------------------------------------------------
+local telemetry = require('src/telemetry')
+local function conditionsSection(meta)
+  local c = meta and meta.header and meta.header.conditions
+  if type(c) ~= 'table' then
+    U.text('Ennél a futásnál nincs adat (a 0.5.1 előtt mentett futás, vagy a CSP nem adja).', 12, U.col.dim)
+    return
+  end
+  for _, row in ipairs(telemetry.conditionRows(c)) do
+    ui.textColored(row[1], U.col.dim)
+    ui.sameLine(230)
+    ui.text(row[2])
+  end
+end
+R.conditionsSection = conditionsSection
 R.setCompareRef = function(v) cmpRef = v end
 
 function R.draw(res, meta, l, compiled, app)
@@ -637,6 +744,13 @@ function R.draw(res, meta, l, compiled, app)
         U.collapsible('res_training', sec.label, opts, function() trainingSection(app) end)
       elseif k == 'compare' and app then
         U.collapsible('res_compare', sec.label, opts, function() compareSection(res, app) end)
+      elseif k == 'replay' and app then
+        opts.sub = replay3d.active() and ('lejátszás: ' .. replay3d.title) or nil
+        U.collapsible('res_replay', sec.label, opts, function() replaySection(res, meta, app) end)
+      elseif k == 'conditions' then
+        local c = meta and meta.header and meta.header.conditions
+        opts.sub = type(c) == 'table' and telemetry.conditionsText(c, true) or 'nincs adat'
+        U.collapsible('res_conditions', sec.label, opts, function() conditionsSection(meta) end)
       end
     end
   end

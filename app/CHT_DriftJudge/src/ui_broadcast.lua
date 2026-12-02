@@ -15,6 +15,7 @@ local Live = require('src/ui_live')
 local bracket = require('src/bracket')
 local telemetry = require('src/telemetry')
 local Top = require('src/top')
+local History = require('src/history')
 
 local B = {}
 
@@ -482,7 +483,141 @@ function B.drawTopBig(app, o, k)
   return true
 end
 
--- Which screen to show now: 'battle' | 'bracket' | 'quali' | 'top' | 'solo'.
+-- 0.5.1 ----------------------------------------------------------------------------------------------------------
+-- F48: the next battle: the selected one before its first run, else the next one of the bracket.
+function B.nextBattle(app)
+  local E = app.event
+  local ev = E and E.ev
+  if not ev or not ev.bracket then return nil end
+  local st = battleState(app)
+  local b = st and st.b
+  if not b or b.winner or #(b.runs or {}) > 0 then b = bracket.nextBattle(ev.bracket) end
+  if not b or not b.a or not b.b then return nil end
+  return b, ev.bracket.rounds[b.round] and ev.bracket.rounds[b.round].name or ''
+end
+
+-- how a pilot got to this battle in this competition: „Top 16: legyőzte Cilit (OMT)”
+local function pathOf(ev, name, beforeRound)
+  local out = {}
+  for ri, r in ipairs(ev.bracket and ev.bracket.rounds or {}) do
+    if ri >= (beforeRound or 99) then break end
+    for _, x in ipairs(r.battles or {}) do
+      if x.winner and bracket.winnerName(x) == name then
+        out[#out + 1] = string.format('%s: %s ellen%s', r.name, tostring(bracket.loserName(x) or '?'), x.omt and ' (OMT)' or '')
+      end
+    end
+  end
+  return out
+end
+
+local function qualiOf(app, name)
+  local E = app.event
+  for _, e in ipairs(E and E.ev and E.qualiTable() or {}) do
+    if e.name == name and e.status == 'ok' then return e end
+  end
+  return nil
+end
+
+function B.drawNext(app, o, k)
+  local b, roundName = B.nextBattle(app)
+  if not b then return false end
+  local E = app.event
+  local ev = E.ev
+  rect(o, k, 40, 18, 1840, 70)
+  frame(o, k, 40, 18, 1840, 70, U.col.accent)
+  text(o, k, tostring(ev.name or 'Verseny'), 30, 64, 34, U.col.text, true)
+  textR(o, k, 'KÖVETKEZŐ CSATA', 26, 1856, 38, U.col.dim, true)
+  local x, y, w, h = 260, 170, 1400, 620
+  rect(o, k, x, y, w, h, rgbm(0.03, 0.035, 0.05, 0.9), 14)
+  frame(o, k, x, y, w, h, U.col.accent)
+  textC(o, k, tostring(roundName or ''), 30, 960, y + 26, U.col.accent, true)
+  textC(o, k, 'VS', 56, 960, y + 170, U.col.accent, true)
+  for i, side in ipairs({ 'a', 'b' }) do
+    local name = b[side]
+    local cx = i == 1 and 600 or 1320
+    local seed = side == 'a' and b.seedA or b.seedB
+    textC(o, k, tostring(name), 52, cx, y + 110, U.col.text, true)
+    local q = qualiOf(app, name)
+    local qt = q and string.format('kvali %d.%s', q.place or 0, q.best and (q.best.zero and ' · nullás' or (' · ' .. U.t1(q.best.final))) or '') or (seed and ('kiemelés ' .. seed) or '')
+    textC(o, k, qt, 24, cx, y + 184, U.col.dim, true)
+    local path = pathOf(ev, name, b.round)
+    for j = math.max(1, #path - 2), #path do textC(o, k, path[j], 20, cx, y + 230 + (j - math.max(1, #path - 2)) * 30, U.col.green) end
+  end
+  -- F49: their earlier battles (every competition in the data sheet + this one)
+  local wa, wb, n, fromSheet, state = History.record(b.a, b.b, ev)
+  local h2h
+  if n > 0 then h2h = string.format('Egymás ellen: %s %d – %d %s', tostring(b.a), wa, wb, tostring(b.b))
+  elseif state == 'loading' then h2h = 'Egymás elleni mérleg: betöltés…'
+  else h2h = 'Még nem találkoztak csatában' end
+  textC(o, k, h2h, 30, 960, y + 380, n > 0 and U.col.yellow or U.col.dim, true)
+  if n > 0 and not fromSheet then textC(o, k, '(ebben a versenyben)', 18, 960, y + 420, U.col.dim) end
+  -- how it stands now: the battle is called / the pilots are ready
+  local st = battleState(app)
+  local now = st and st.b == b and st.phase
+  if now == 'armed' then textC(o, k, 'RAJTRA KÉSZ', 34, 960, y + 520, U.col.green, true)
+  else textC(o, k, 'HAMAROSAN', 30, 960, y + 520, U.col.dim, true) end
+  return true
+end
+
+-- F43: the judges' decision on the screen: the winner with every judge's vote, or ONE MORE TIME.
+-- Votes are only shown once the battle (or the first pair) is decided – never while the voting is open.
+function B.voteBanner(app, o, k, st)
+  local b = st and st.b
+  local function votesOf(pair) return b and b.votes and b.votes['p' .. pair] or nil end
+  local function voteList(votes)
+    local names = {}
+    for j in pairs(votes or {}) do names[#names + 1] = j end
+    table.sort(names)
+    local out = {}
+    for _, j in ipairs(names) do
+      local v = votes[j]
+      out[#out + 1] = { judge = j, text = v == 'omt' and 'One More Time' or tostring(v == 'a' and st.a or st.bName), v = v }
+    end
+    return out
+  end
+  if st.winner then
+    local wname = st.winner == 'a' and st.a or st.bName
+    local list = voteList(votesOf(st.pair or 1))
+    local w, l = 0, 0
+    for _, it in ipairs(list) do if it.v == st.winner then w = w + 1 elseif it.v == 'a' or it.v == 'b' then l = l + 1 end end
+    local hh = 80 + (#list > 0 and 40 or 0)
+    rect(o, k, 560, 126, 800, hh, rgbm(0.03, 0.035, 0.05, 0.92))
+    frame(o, k, 560, 126, 800, hh, U.col.green)
+    textC(o, k, 'TOVÁBBJUT: ' .. tostring(wname) .. ((w + l) > 0 and string.format('  (%d–%d)', w, l) or ''), 30, 960, 140, U.col.green, true)
+    if #list > 0 then
+      local parts = {}
+      for _, it in ipairs(list) do parts[#parts + 1] = it.judge .. ': ' .. it.text end
+      textC(o, k, table.concat(parts, '   ·   '), 18, 960, 186, U.col.text)
+    end
+    return 'winner'
+  end
+  local E = app.event
+  if b and b.omt and (st.pair or 1) == 2 and #E.pairRuns(b, 2) == 0 and st.phase ~= 'armed' and st.phase ~= 'running' then
+    local list = voteList(votesOf(1))
+    rect(o, k, 560, 126, 800, 120, rgbm(0.03, 0.035, 0.05, 0.92))
+    frame(o, k, 560, 126, 800, 120, U.col.yellow)
+    textC(o, k, 'ONE MORE TIME', 40, 960, 136, U.col.yellow, true)
+    if #list > 0 then
+      local parts = {}
+      for _, it in ipairs(list) do parts[#parts + 1] = it.judge .. ': ' .. it.text end
+      textC(o, k, table.concat(parts, '   ·   '), 18, 960, 196, U.col.text)
+    end
+    return 'omt'
+  end
+  if st.phase == 'voting' then
+    local votes = votesOf(st.pair or 1)
+    local n = 0
+    for _ in pairs(votes or {}) do n = n + 1 end
+    local need = E.judgeNeeded and E.judgeNeeded() or 2
+    rect(o, k, 710, 130, 500, 64)
+    textC(o, k, 'A BÍRÓK DÖNTENEK…', 24, 960, 136, U.col.yellow, true)
+    textC(o, k, string.format('%d / %d szavazat', math.min(n, need), need), 15, 960, 168, U.col.dim)
+    return 'voting'
+  end
+  return nil
+end
+
+-- Which screen to show now: 'battle' | 'next' | 'bracket' | 'quali' | 'top' | 'solo'.
 function B.screen(app)
   local E = app.event
   local ev = E and E.ev
@@ -494,12 +629,15 @@ function B.screen(app)
   if mode == 'quali' then return ev and 'quali' or 'solo' end
   if mode == 'top' then return 'top' end
   if mode == 'battle' then return st and 'battle' or (hasBracket and 'bracket' or 'solo') end
+  if mode == 'next' then return B.nextBattle(app) and 'next' or (hasBracket and 'bracket' or (ev and 'quali' or 'solo')) end
   -- automatic
   if st then
     local decided = st.winner and st.b and E.decidedAt and E.decidedAt[st.b.id]
     local clk = (E.clockFn or os.clock)()
     if decided and clk - decided > 10 then return 'bracket' end
     if st.winner and not decided and hasBracket then return 'bracket' end
+    -- F48: before the battle's first run (not armed yet): the „next battle” card
+    if not st.winner and (st.phase == 'idle' or st.phase == nil) and (st.run or 0) == 0 and st.b and #(st.b.runs or {}) == 0 then return 'next' end
     return 'battle'
   end
   if hasBracket then return 'bracket' end
@@ -517,6 +655,7 @@ function B.draw(app, o, sw, sh)
   if scr == 'bracket' and B.drawBracket(app, o, k) then return end
   if scr == 'quali' and B.drawQualiBig(app, o, k) then return end
   if scr == 'top' and B.drawTopBig(app, o, k) then return end
+  if scr == 'next' and B.drawNext(app, o, k) then return end
   local st = scr == 'battle' and battleState(app) or nil
   if st then
     pairingBar(o, k, st)
@@ -529,15 +668,7 @@ function B.draw(app, o, sw, sh)
     if st.phase == 'armed' or st.phase == 'running' or lv or source then
       proximity(o, k, d, contacts or (lv and lv.contacts), lv and lv.pass, source)
     end
-    if st.winner then
-      local wname = st.winner == 'a' and st.a or st.bName
-      rect(o, k, 660, 130, 600, 64)
-      frame(o, k, 660, 130, 600, 64, U.col.green)
-      textC(o, k, 'TOVÁBBJUT: ' .. tostring(wname), 28, 960, 144, U.col.green, true)
-    elseif st.phase == 'voting' then
-      rect(o, k, 760, 130, 400, 48)
-      textC(o, k, 'A BÍRÓK DÖNTENEK…', 22, 960, 140, U.col.yellow, true)
-    end
+    B.lastPanels.banner = B.voteBanner(app, o, k, st)
     if app.settings.ui.broadcastQuali == true then qualiPanel(app, o, k, 750, 330, 10) end
     return
   end

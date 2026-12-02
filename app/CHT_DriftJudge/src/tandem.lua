@@ -202,14 +202,24 @@ function T:update(dt, getCar)
   local ac_, dc = angleOf(C, cfg)
 
   -- lead's path (for the chase's line) and a short history of the lead (for contacts)
+  -- (0.5.1, F42: with the car's heading – front bumper middle minus rear – for the 3D replay)
+  local function heading(s)
+    if not (s.flx and s.frx and s.rlx and s.rrx) then return nil, nil end
+    local hx, hz = (s.flx + s.frx - s.rlx - s.rrx) / 2, (s.flz + s.frz - s.rlz - s.rrz) / 2
+    local l = math.sqrt(hx * hx + hz * hz)
+    if l < 0.5 then return nil, nil end
+    return math.floor(hx / l * 1000 + 0.5) / 1000, math.floor(hz / l * 1000 + 0.5) / 1000
+  end
   local lp = self.path[#self.path]
   if not lp or geom.dist(lp.x, lp.z, L.px, L.pz) >= 0.5 then
-    self.path[#self.path + 1] = { x = L.px, y = L.py, z = L.pz, t = self.t, a = al }
+    local hx, hz = heading(L)
+    self.path[#self.path + 1] = { x = L.px, y = L.py, z = L.pz, t = self.t, a = al, hx = hx, hz = hz }
     if #self.path > 4000 then table.remove(self.path, 1) end
   end
   local cp = self.chasePath[#self.chasePath]
   if not cp or geom.dist(cp.x, cp.z, C.px, C.pz) >= 0.5 then
-    self.chasePath[#self.chasePath + 1] = { x = C.px, y = C.py, z = C.pz, t = self.t }
+    local hx, hz = heading(C)
+    self.chasePath[#self.chasePath + 1] = { x = C.px, y = C.py, z = C.pz, t = self.t, a = ac_, hx = hx, hz = hz }
     if #self.chasePath > 4000 then table.remove(self.chasePath, 1) end
   end
   self.hist[#self.hist + 1] = { t = self.t, spd = L.spd or 0, angle = al, faults = faultCount(jl), brake = L.brake or 0, hb = L.hb or 0 }

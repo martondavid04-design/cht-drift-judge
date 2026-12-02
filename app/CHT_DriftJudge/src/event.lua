@@ -268,17 +268,6 @@ function E.openFacebookImage(cb)
   return true
 end
 
--- F28: the results website (the data sheet's page) in the browser.
-function E.openWebsite(page, params)
-  if not (app and app.upload and app.upload.target():find('^https://')) or not callable(os.openURL) then return false end
-  local p = { }
-  for k, v in pairs(params or {}) do p[k] = v end
-  local u = app.upload.target() .. '?page=' .. tostring(page or 'home')
-  for k, v in pairs(p) do u = u .. '&' .. k .. '=' .. tostring(v):gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end) end
-  local ok = pcall(os.openURL, u)
-  return ok
-end
-
 function E.standings()
   local ev = E.ev
   if not ev then return {} end
@@ -532,6 +521,7 @@ function E.arm()
   cur.armedAt, cur.startedAt = now(), nil
   E.tracker, E.trackKey = tr, b.id .. '#' .. cur.run
   E.touch(string.format('%d. futás élesítve: %s vezet', cur.run, side == 'a' and b.a or b.b))
+  E.chat(string.format('%s – %s, %d. futás: %s vezet', b.a, b.b, cur.run, side == 'a' and b.a or b.b))
   E.armed({ key = E.trackKey, battle = b.id, run = cur.run, leadCar = tr.cars.lead, chaseCar = tr.cars.chase,
     leadName = tr.cars.leadName, chaseName = tr.cars.chaseName })
   if E.autoCall then E.sendCall('battle') end
@@ -679,6 +669,50 @@ function E.votesOf(b, pair)
   return b.votes[k]
 end
 
+-- F45 (0.5.1): the competition's main moments in the game chat too – the call, the run armed, the decision,
+-- One More Time, the final result. Only the race director's PC sends them (one message each), at most one
+-- every E.chatGap seconds; can be switched off per competition (Verseny fül → Beállítások).
+E.chatGap = 1.5
+E.chatQueue = {}
+local chatAt = -1e9
+local function utf8cut(s, n)
+  if #s <= n then return s end
+  local i = n
+  while i > 1 and s:byte(i + 1) and s:byte(i + 1) >= 0x80 and s:byte(i + 1) < 0xC0 do i = i - 1 end
+  return s:sub(1, i) .. '…'
+end
+function E.chat(text)
+  local ev = E.ev
+  if not ev or ev.chat == false or not E.isDirector() or not callable(ac.sendChatMessage) then return false end
+  text = tostring(text or ''):gsub('%s+', ' ')
+  if text == '' then return false end
+  E.chatQueue[#E.chatQueue + 1] = utf8cut('[CHT] ' .. text, 190)
+  while #E.chatQueue > 8 do table.remove(E.chatQueue, 1) end
+  return true
+end
+function E.setChat(on)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  ev.chat = on and true or false
+  E.touch(on and 'chat-üzenetek: be' or 'chat-üzenetek: ki')
+end
+local function chatTick()
+  if #E.chatQueue == 0 or clock() - chatAt < E.chatGap then return end
+  chatAt = clock()
+  pcall(ac.sendChatMessage, table.remove(E.chatQueue, 1))
+end
+
+-- votes of the deciding pair for the winner / the other (e.g. 2–0)
+local function voteScore(b)
+  local votes = b.votes and b.votes['p' .. E.pairOf(b)] or {}
+  local w, l = 0, 0
+  for _, v in pairs(votes) do
+    if v == b.winner then w = w + 1 elseif v == 'a' or v == 'b' then l = l + 1 end
+  end
+  return w, l
+end
+E.voteScore = voteScore
+
 local function decideBattle(b)
   local pair = E.pairOf(b)
   if #E.pairRuns(b, pair) < 2 then return end
@@ -691,6 +725,7 @@ local function decideBattle(b)
     local cur = E.ev.current
     if cur and cur.battle == b.id then cur.state = 'idle' end
     E.touch(string.format('%s – %s: One More Time', b.a, b.b))
+    E.chat(string.format('One More Time: %s – %s', b.a, b.b))
   elseif d == 'deadlock' then
     note('Az OMT után sincs többség: a versenyigazgató dönt (Kézi döntés).', 'warn')
   end
@@ -710,6 +745,15 @@ function E.setWinner(b, side, how)
   if champ then ev.phase = 'done' end
   E.touch(string.format('%s nyert (%s ellen) – %s', bracket.winnerName(b), bracket.loserName(b) or '?', how)
     .. (champ and (' · GYŐZTES: ' .. champ) or ''))
+  local w, l = voteScore(b)
+  E.chat(string.format('%s továbbjut (%s ellen%s)', bracket.winnerName(b), bracket.loserName(b) or '?', (w + l) > 0 and string.format(', %d–%d', w, l) or ''))
+  if champ then
+    local podium = {}
+    for _, e in ipairs(bracket.standings(ev.bracket, ev.quali and ev.quali.table) or {}) do
+      if e.place and e.place <= 3 then podium[#podium + 1] = string.format('%d. %s', e.place, e.name) end
+    end
+    E.chat('Végeredmény: ' .. (#podium > 0 and table.concat(podium, ', ') or champ))
+  end
 end
 
 -- Director: record a vote (own, received, or typed in for a judge who said it on Discord).
@@ -841,8 +885,8 @@ local phaseNames = { [0] = 'idle', 'armed', 'running', 'review', 'voting', 'deci
 
 -- (names go as server slots – the same on every PC – so a long or accented name is never cut in two;
 -- the director as a short fingerprint of the name; screen = what the broadcaster HUD should show)
-local screenCodes = { auto = 0, battle = 1, bracket = 2, quali = 3, top = 4 }
-local screenNames = { [0] = 'auto', 'battle', 'bracket', 'quali', 'top' }
+local screenCodes = { auto = 0, battle = 1, bracket = 2, quali = 3, top = 4, next = 5 }   -- 0.5.1: next (F48)
+local screenNames = { [0] = 'auto', 'battle', 'bracket', 'quali', 'top', 'next' }
 local function liveLayout()
   local S = ac.StructItem
   return { S.key('cht.driftjudge.evt.v1'), eventId = S.string(24), rev = S.uint32(), director = S.uint32(), battle = S.string(8),
@@ -1018,7 +1062,7 @@ function E.receiveMeasure(sender, msg)
   E.pending[b.id .. '#' .. n .. '#' .. role] = m -- the director's run is not recorded yet
 end
 
--- Director: what the broadcaster HUD shows ('auto' | 'battle' | 'bracket' | 'quali').
+-- Director: what the broadcaster HUD shows ('auto' | 'battle' | 'next' | 'bracket' | 'quali' | 'top').
 function E.setScreen(sc)
   if not E.ev or not E.isDirector() or not screenCodes[sc] then return end
   E.ev.screen = sc
@@ -1167,6 +1211,7 @@ function E.sendCall(kind, countdown)
     local now, nxt = E.orderNow()
     c.nowName, c.nextName = now, nxt
     c.now, c.next = E.carOf(now), E.carOf(nxt)
+    if now then E.chat(string.format('Kvalifikáció: most %s%s', now, nxt and (', készül: ' .. nxt) or '')) end
   elseif kind == 'battle' then
     local b, cur = E.current()
     if not b then return false end
@@ -1250,13 +1295,30 @@ function E.proxNow()
   return nil, nil, nil
 end
 
+-- The judges of the competition: the assigned ones (Verseny fül → Beállítások → Kijelölt bírók), or – when
+-- nobody is assigned – the judges by role on the server (0.5.1: the checklist and the vote reminder counted
+-- only the assigned ones, so with role judges they showed „0 / 2” and nobody missing).
+function E.judgeList()
+  local ev = E.ev
+  if ev and ev.judges and #ev.judges > 0 then return ev.judges end
+  local out, seen = {}, {}
+  local function add(n) if n and n ~= '' and n ~= '?' and not seen[n] then seen[n] = true; out[#out + 1] = n end end
+  if E.myRole() == 'judge' or (platform.online and E.myRole() == 'admin') then add(ownName()) end
+  for idx, p in pairs(app and app.netsync and app.netsync.peers or {}) do
+    local r = app.roles and app.roles.roleOf and app.roles.roleOf(p.steamId)
+    local okC, c = pcall(ac.getCar, idx)
+    if (r == 'judge' or p.role == 'judge') and okC and c and c.isConnected ~= false then add(p.name) end
+  end
+  return out
+end
+
 -- Votes (F11): which judges have not voted yet, and is it late (20 s after the voting started)?
 function E.voteMissing(b, pair)
   local ev = E.ev
   if not ev or not b then return {} end
   local votes = (b.votes and b.votes['p' .. (pair or E.pairOf(b))]) or {}
   local out = {}
-  for _, j in ipairs(ev.judges or {}) do if not votes[j] then out[#out + 1] = j end end
+  for _, j in ipairs(E.judgeList()) do if not votes[j] then out[#out + 1] = j end end
   return out
 end
 function E.voteOverdue(b, pair)
@@ -1369,6 +1431,7 @@ end
 -- Every frame ---------------------------------------------------------------------------------------------------
 function E.update(dt)
   local t = clock()
+  chatTick()
   -- the tandem run being measured here
   if E.tracker and dt and dt > 0 then
     local ok, err = pcall(E.tracker.update, E.tracker, dt)

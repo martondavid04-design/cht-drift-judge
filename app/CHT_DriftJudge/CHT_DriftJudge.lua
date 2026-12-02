@@ -5,7 +5,7 @@
 -- The same code runs as an installed Lua app (apps/lua/CHT_DriftJudge) and as an online script that the
 -- server sends to every player (one bundled file from GitHub, see tools/build.py and src/platform.lua).
 
-local APP_VERSION = '0.5.0'
+local APP_VERSION = '0.5.1'
 
 local callable = require('src/fn').callable
 local config = require('src/config')
@@ -39,6 +39,8 @@ local CallUI = require('src/ui_call')
 local training = require('src/training')
 local practice = require('src/practice')
 local lang = require('src/lang')
+local replay3d = require('src/replay3d')   -- 0.5.1 (F42)
+local history = require('src/history')     -- 0.5.1 (F46, F47, F49)
 
 local app = {
   version = APP_VERSION,
@@ -370,6 +372,9 @@ local function onEvent(ev, s)
     -- F40: the test's number (Élő fül → Teszt jelölése)
     local tag = tostring(app.settings.ui.testTag or '')
     if tag ~= '' then runHeader.test = tag end
+    -- F53: tyres, pressures, temperatures, time of day, weather, grip at the start of the run
+    local okC, cond = pcall(telemetry.conditions, car)
+    if okC and type(cond) == 'table' and next(cond) ~= nil then runHeader.conditions = cond end
     if ev.restarted then status('Futás újraindult (START újra átlépve).', U.col.yellow) end
   elseif ev.type == 'runFinished' then
     local rows = recorder:stop()
@@ -591,6 +596,7 @@ function app.replayStop()
   if app.replayAvailable() then pcall(ac.tryToToggleReplay, false) end
 end
 top.init(app)
+history.init(app)
 if rawget(_G, '__STUB') then _G.__CHT_APP = app end -- offline smoke tests only
 
 -- Shared layouts (everyone gets the same ones) -------------------------------------------------------
@@ -870,6 +876,8 @@ local function updateFrame(dt)
     status('Belső hiba a versenyben: ' .. tostring(errE), U.col.red, 15)
     upload.debug('error', 'verseny', errE)
   end
+  -- F42: the 3D replay runs on the real time (also while the game is paused)
+  replay3d.update(dt or sim.dt)
   if paused then return end
   -- F35: tandem practice (measured on this PC only)
   local okP, errP = pcall(practice.update, sim.dt)
@@ -991,6 +999,11 @@ local function drawTrack()
       draw3d.drawPath(practice.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
       draw3d.drawPath(practice.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
     end
+  end
+  -- F52: another version of the layout over this one (Pálya fül → Összevetés); F42: the 3D replay
+  if visibility.masterOn(app.settings) then
+    pcall(editor.compare.draw3D, draw3d)
+    if replay3d.active() then pcall(replay3d.draw3D, draw3d, app.cfg and app.cfg.angleTarget or 72) end
   end
   editor.render3D()
 end

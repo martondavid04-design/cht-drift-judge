@@ -199,6 +199,45 @@ function B.decide(votes, needed, omtUsed)
   return 'deadlock', 'az OMT után dönteni kell: egyezzetek meg, vagy a versenyigazgató dönt'
 end
 
+-- F47 (0.5.1): how the judges voted. For every decided pair of runs the outcome is 'omt' (the first pair of a
+-- battle that went to One More Time) or the winner's side; a judge's vote agrees when it is the outcome.
+-- Returns { judges = { { name, votes, agree, omt, manual }, … } (most votes first), pairs = n, manual = n }.
+-- manual = the decisions the race director made by hand (no majority after the OMT, or typed in).
+function B.judgeStats(br)
+  local by, order = {}, {}
+  local pairs_, manual = 0, 0
+  for _, r in ipairs(br and br.rounds or {}) do
+    for _, b in ipairs(r.battles or {}) do
+      if b.a and b.b and b.votes then
+        -- decided by the votes: how = 'szavazás (…)'; anything else (the director's button) is by hand
+        local how = b.decision and b.decision.how
+        local isManual = how ~= nil and not tostring(how):find('^szavazás')
+        if b.winner and isManual then manual = manual + 1 end
+        for p = 1, 2 do
+          local votes = b.votes['p' .. p]
+          local outcome = nil
+          if p == 1 and b.omt then outcome = 'omt' elseif (p == 2 or not b.omt) and b.winner then outcome = b.winner end
+          if votes and outcome and next(votes) ~= nil then
+            pairs_ = pairs_ + 1
+            for judge, v in pairs(votes) do
+              local s = by[judge]
+              if not s then s = { name = judge, votes = 0, agree = 0, omt = 0, manual = 0 }; by[judge] = s; order[#order + 1] = judge end
+              s.votes = s.votes + 1
+              if v == outcome then s.agree = s.agree + 1 end
+              if v == 'omt' then s.omt = s.omt + 1 end
+              if isManual and p == (b.omt and 2 or 1) then s.manual = s.manual + 1 end
+            end
+          end
+        end
+      end
+    end
+  end
+  local out = {}
+  for _, n in ipairs(order) do out[#out + 1] = by[n] end
+  table.sort(out, function(x, y) if x.votes ~= y.votes then return x.votes > y.votes end return x.name < y.name end)
+  return { judges = out, pairs = pairs_, manual = manual }
+end
+
 -- Informational tandem score of a battle for each driver: lead part (max 60) from the run where the
 -- driver led, chase part (max 40) from the run where the driver chased (DM 1.11 example: 55 + 30 = 85).
 -- runs = { { lead = name, chase = name, leadPts = 0..60, chasePts = 0..40 }, ... } – the last pair counts

@@ -13,6 +13,7 @@ local U = require('src/ui_common')
 local platform = require('src/platform')
 local Runs = require('src/ui_runs')
 local Top = require('src/top')
+local History = require('src/history')
 
 local D = {}
 
@@ -326,10 +327,6 @@ local function topPanel(app, list)
   ui.sameLine(0, 12)
   if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
   ui.sameLine(0, 6)
-  if U.button('Weboldal##drvTopWeb', 0, false, 'A közös eredmény-weboldal a böngészőben: pályacsúcsok, versenyek, pilóták (F28).') then
-    if app.event and app.event.openWebsite then app.event.openWebsite('home') end
-  end
-  ui.sameLine(0, 6)
   if U.button('Másolás##drvTopC', 0, not (Top.list and #Top.list > 0), 'A TOP lista a vágólapra kerül (Discordra, Facebookra).') then
     if callable(ac.setClipboardText) then pcall(ac.setClipboardText, Top.text(layoutName)) end
     if app.status then app.status('A TOP lista a vágólapon.', U.col.green) end
@@ -365,6 +362,90 @@ local function topPanel(app, list)
     U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim)
   else
     U.text('Még nincs értékelhető futás ' .. (Top.days == 0 and 'ezen a pályán.' or 'ebben az időszakban.'), 12, U.col.dim)
+  end
+end
+
+-- F46 / F49 (0.5.1): the pilot card from the shared data sheet (there is no website): runs, the progress on
+-- this track (the daily best as a graph), the best per track, podiums, battles and the record against others.
+local function progressGraph(days, w, h)
+  local p0 = ui.getCursor()
+  ui.drawRectFilled(p0, p0 + vec2(w, h), rgbm(1, 1, 1, 0.04), 4)
+  local vals = {}
+  local lo, hi = math.huge, -math.huge
+  for _, d in ipairs(days) do
+    local v = tonumber(d.best) or 0
+    if v > 0 then vals[#vals + 1] = { v = v, day = tostring(d.day or ''), runs = d.runs or 0 }; lo, hi = math.min(lo, v), math.max(hi, v) end
+  end
+  if #vals == 0 then ui.dummy(vec2(w, h)) return end
+  lo, hi = math.floor(lo / 5) * 5, math.ceil(hi / 5) * 5
+  if hi - lo < 10 then lo = math.max(0, hi - 10) end
+  local n = #vals
+  local function pt(i, v) return p0 + vec2(30 + (n > 1 and (i - 1) / (n - 1) or 0.5) * (w - 44), h - 16 - (v - lo) / math.max(1, hi - lo) * (h - 30)) end
+  for i = 2, n do ui.drawLine(pt(i - 1, vals[i - 1].v), pt(i, vals[i].v), U.col.green, 2) end
+  for i = 1, n do ui.drawCircleFilled(pt(i, vals[i].v), 3, U.col.green) end
+  U.drawText(tostring(hi), 10, p0 + vec2(4, 6), U.col.dim)
+  U.drawText(tostring(lo), 10, p0 + vec2(4, h - 26), U.col.dim)
+  U.drawText(vals[1].day:sub(6), 10, p0 + vec2(30, h - 14), U.col.dim)
+  if n > 1 then U.drawText(vals[n].day:sub(6), 10, p0 + vec2(w - 44, h - 14), U.col.dim) end
+  ui.dummy(vec2(w, h + 2))
+  if ui.itemHovered() then
+    local lines = {}
+    for i = math.max(1, n - 12), n do lines[#lines + 1] = string.format('%s: %s (%d futás)', vals[i].day, U.t1(vals[i].v), vals[i].runs) end
+    ui.setTooltip(table.concat(lines, '\n'))
+  end
+end
+
+function D.pilotCard(app, name)
+  local e = History.pilot(name)
+  U.text('Pilóta-lap (közös adattáblázat, minden pálya és verseny):', 12, U.col.dim, true)
+  ui.sameLine(0, 8)
+  if U.button('Frissítés##pc_' .. name, 0, e.state == 'loading', 'Újra lekéri a pilóta adatait (magától 2 percenként).') then e = History.pilot(name, true) end
+  local d = e.data
+  if not d then
+    if e.state == 'loading' then U.text('betöltés…', 12, U.col.dim)
+    elseif e.state == 'off' then U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim)
+    else U.text('Nem sikerült lekérni: ' .. tostring(e.error), 12, U.col.orange) end
+    return
+  end
+  local podium = {}
+  for _, p in ipairs(d.podiums or {}) do podium[p.place] = (podium[p.place] or 0) + 1 end
+  local pod = {}
+  for pl = 1, 3 do if podium[pl] then pod[#pod + 1] = string.format('%d.×%d', pl, podium[pl]) end end
+  U.text(string.format('%d futás · %d nullás · csaták: %d győzelem, %d vereség%s', d.runs or 0, d.zeros or 0, d.wins or 0, d.losses or 0,
+    #pod > 0 and (' · dobogó: ' .. table.concat(pod, ', ')) or ''), 13, U.col.text)
+  -- F46: the progress on this track (or the one with the most runs)
+  local okT, track = pcall(ac.getTrackFullID, '/')
+  local layoutName = app.layout and app.layout.name or ''
+  local days, t = History.progress(d, okT and track or '', layoutName)
+  if not t then days, t = History.progress(d, okT and track or '') end
+  if not t and d.tracks and d.tracks[1] then t = d.tracks[1]; days = t.days or {} end
+  if t then
+    local diff = History.trend(days)
+    U.text(string.format('Fejlődés – %s%s: napi legjobb%s', tostring(t.name or t.track), (t.layout or '') ~= '' and (' · ' .. t.layout) or '',
+      diff and string.format(' (%s%s pont az első naphoz képest)', diff >= 0 and '+' or '', U.t1(diff)) or ''), 12, diff and diff > 0 and U.col.green or U.col.dim)
+    progressGraph(days, math.min(520, math.max(260, ui.availableSpaceX() - 20)), 90)
+  end
+  for i, tr in ipairs(d.tracks or {}) do
+    if i > 5 then break end
+    if tr.best then
+      U.text(string.format('%s%s: %s', tostring(tr.name or tr.track), (tr.layout or '') ~= '' and (' · ' .. tr.layout) or '', U.t1(tr.best.final)), 12, U.col.text)
+      ui.sameLine(0, 8)
+      U.text(string.format('%s · %d futás', tostring(tr.best.car or ''), tr.runs or 0), 12, U.col.dim)
+    end
+  end
+  -- F49: against whom
+  if d.h2h and #d.h2h > 0 then
+    local parts = {}
+    for i, o in ipairs(d.h2h) do
+      if i > 8 then break end
+      parts[#parts + 1] = string.format('%s %d–%d', tostring(o.name), o.w or 0, o.l or 0)
+    end
+    U.wrapped('Egymás ellen: ' .. table.concat(parts, ' · '), 12, U.col.yellow)
+  end
+  for i, b in ipairs(d.battles or {}) do
+    if i > 4 then break end
+    U.text(string.format('%s · %s · %s: %s ellen – %s%s', tostring(b.date or ''), tostring(b.event or ''), tostring(b.round or ''), tostring(b.opp or ''),
+      b.won and 'nyert' or 'kikapott', b.omt and ' (OMT)' or ''), 11, b.won and U.col.green or U.col.dim)
   end
 end
 
@@ -444,6 +525,8 @@ function D.drawTab(app)
           ui.offsetCursorX(20)
           ui.beginGroup()
           driverRuns(app, d)
+          ui.offsetCursorY(4)
+          D.pilotCard(app, d.name)
           ui.endGroup()
           ui.offsetCursorY(6)
         end

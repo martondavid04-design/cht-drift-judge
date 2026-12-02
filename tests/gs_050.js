@@ -1,6 +1,6 @@
 // Checks the data sheet script's 0.5.0 parts (tools/gsheet_collector.gs) with fake Google services:
 // track names (F25), TOP per car (F34), new track record (F21), Facebook picture (F22), bracket picture
-// (F23), announcement (F24), weekly summary (F26), results website (F28), championship (F06), the TOP 1
+// (F23), announcement (F24), weekly summary (F26), championship (F06), the TOP 1
 // run's line (F32), the Teszt column (F40) and the header of an older sheet.
 // Run: node tests/gs_050.js   (OK / HIBA lines; exit code 1 on a failure)
 'use strict';
@@ -13,12 +13,12 @@ const H = {
   'Futások': ['Érkezett', 'Futás ideje', 'Típus', 'Pilóta', 'Autó', 'Pálya', 'Pályaterv', 'Verzió', 'Mód', 'Pont', 'Line', 'Angle',
     'Stílus', 'Nullás', 'Nullás oka', '1 kerék', '2 kerék', 'Korrekció', 'Fal', 'Túldobás', 'Idő (s)', 'Átlagseb. (km/h)',
     'Max. szög', 'Felvétel (KB)', 'Futás ID', 'Munkamenet', 'Bírálta (néző gépe)', 'Felvétel fájl', 'Eredmény (JSON, rövidítve)',
-    'Teszt', 'Pálya neve'],
+    'Teszt', 'Pálya neve', 'Körülmények'],
   'Belépések': ['Érkezett', 'Pilóta', 'Steam ID', 'Autó', 'Pálya', 'Pályaterv', 'Verzió', 'Mód', 'CSP', 'Szerep', 'Admin',
     'Szerver', 'Képességek (JSON)', 'Munkamenet'],
   'Debug': ['Érkezett', 'Pilóta', 'Verzió', 'Mód', 'Szint', 'Hol', 'Üzenet', 'Részletek (JSON)', 'Munkamenet'],
   'Versenyek': ['Frissítve', 'Verseny ID', 'Név', 'Változat', 'Fázis', 'Pálya', 'Pályaterv', 'Versenyigazgató', 'Steam ID', 'Szerver',
-    'Verzió', 'Fájl', 'Bájt', 'Munkamenet', 'Bajnokság', 'Forduló', 'Dobogó'],
+    'Verzió', 'Fájl', 'Bájt', 'Munkamenet', 'Bajnokság', 'Forduló', 'Dobogó', 'Csaták', 'Bírók'],
 };
 const data = { 'Futások': [], 'Belépések': [], 'Debug': [], 'Versenyek': [] };
 const headers = {};   // the sheets' first row (for the header check)
@@ -110,7 +110,7 @@ const sandbox = {
 };
 const names = Object.keys(sandbox);
 const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, discordAdmin_, run_, top_, dcTrack_, trackName_, dcBracketDot_, dcWeekly_, ' +
-  'dcWeeklyMaybe_, season_, seasonPoints_, bestTrace_, page_, fbImageUrl_, dcAnnounce_, sheet_, doGet, dcTopKey_, mondayOf_ };');
+  'dcWeeklyMaybe_, season_, seasonPoints_, bestTrace_, fbImageUrl_, dcAnnounce_, sheet_, doGet, dcTopKey_, mondayOf_ };');
 const G = fn(...names.map((n) => sandbox[n]));
 
 let fails = 0;
@@ -260,18 +260,10 @@ const wm2 = G.dcWeeklyMaybe_();
 check(props.dc_week === G.mondayOf_(new Date()) && (wm2 === 'hétfő 8 előtt' || wm2.indexOf('elküldve') === 0 || wm2 === 'üres hét'), 'hétfő 8 után az első futáskor magától (és csak egyszer): ' + wm2);
 check(G.dcWeeklyMaybe_() === 'már elment', '…utána már nem');
 
-console.log('Eredmény-weboldal (F28):');
-G.page_({ page: 'home' });
-check(lastHtml.indexOf('<h1>CHT Drift – eredmények</h1>') > 0 && lastHtml.indexOf('Slovakia Ring') > 0 && lastHtml.indexOf('page=event&amp;id=v2') > 0 &&
-  lastHtml.indexOf('CHT Bajnokság 2026') > 0 && lastHtml.indexOf('1. Anna · 2. Cili · 3. Béla') > 0, 'kezdőlap: versenyek dobogóval, bajnokság, pályacsúcsok szép névvel');
-G.page_({ page: 'pilot', name: 'Anna' });
-check(lastHtml.indexOf('<h1>Anna</h1>') > 0 && lastHtml.indexOf('93.25') > 0 && lastHtml.indexOf('Dobogós helyezések') > 0, 'pilóta oldala: legjobb futás pályánként, dobogók');
-G.page_({ page: 'event', id: 'v2' });
-check(lastHtml.indexOf('Végeredmény') > 0 && lastHtml.indexOf('Elődöntő') > 0 && lastHtml.indexOf('(OMT)') > 0, 'verseny oldala: végeredmény, kvalifikáció, csaták');
-G.page_({ page: 'season', name: 'CHT Bajnokság 2026' });
-check(lastHtml.indexOf('194') > 0 && lastHtml.indexOf('2 forduló') > 0, 'bajnokság oldala: az állás');
-G.page_({ page: 'pilot', name: '<script>x</script>' });
-check(lastHtml.indexOf('<script>x') < 0 && lastHtml.indexOf('&lt;script&gt;') > 0, 'a nevek HTML-ben escape-elve (nem futtatható kód)');
+console.log('Nyilvános lekérések:');
+lastHtml = null;
+const pg = G.doGet({ parameter: { page: 'home' } });
+check(lastHtml === null && JSON.parse(pg).ok === false, '0.5.1: nincs weboldal – ?page=… nem ad HTML-t (kulcs nélkül: key hiba)');
 const pub = G.doGet({ parameter: { action: 'season', name: 'CHT Bajnokság 2026' } });
 check(JSON.parse(pub).ok === true, 'doGet ?action=season (nyilvános, a játék Bajnokság nézetéhez)');
 const pubBt = G.doGet({ parameter: { action: 'besttrace', track: TRACK, layout: 'Alap' } });
@@ -281,7 +273,8 @@ console.log('Régebbi lap fejléce:');
 headers['Futások'] = H['Futások'].slice(0, 29);
 const fn2 = new Function(...names, src + '\nreturn { sheet_ };');
 fn2(...names.map((n) => sandbox[n])).sheet_('Futások');
-check(headers['Futások'].length === 31 && headers['Futások'][29] === 'Teszt' && headers['Futások'][30] === 'Pálya neve', 'a régi Futások lap fejléce kiegészül (Teszt, Pálya neve)');
+check(headers['Futások'].length === 32 && headers['Futások'][29] === 'Teszt' && headers['Futások'][30] === 'Pálya neve' && headers['Futások'][31] === 'Körülmények',
+  'a régi Futások lap fejléce kiegészül (Teszt, Pálya neve, Körülmények)');
 
 console.log(fails ? fails + ' HIBA' : 'mind OK');
 process.exit(fails ? 1 : 0);

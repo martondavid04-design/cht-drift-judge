@@ -344,6 +344,129 @@ function telemetry.header(car, extra)
   return h
 end
 
+-- F53 (0.5.1): the conditions of a run (at its start): tyres, pressures and temperatures, brake bias, fuel,
+-- time of day, weather, air / road temperature, grip, rain, wind. Whatever the CSP gives (a remote car's
+-- tyre data may be missing: then it is left out). Every value is rounded; nil fields are not there.
+local weatherNames = {
+  Clear = 'tiszta', FewClouds = 'kevés felhő', ScatteredClouds = 'szórványos felhőzet', BrokenClouds = 'felhős', OvercastClouds = 'borult',
+  Fog = 'köd', Mist = 'pára', Haze = 'párás', Smoke = 'füst', Dust = 'por', Sand = 'homokvihar', Windy = 'szeles', Hot = 'hőség', Cold = 'hideg',
+  LightDrizzle = 'gyenge szitálás', Drizzle = 'szitálás', HeavyDrizzle = 'erős szitálás', LightRain = 'gyenge eső', Rain = 'eső', HeavyRain = 'erős eső',
+  LightThunderstorm = 'gyenge zivatar', Thunderstorm = 'zivatar', HeavyThunderstorm = 'erős zivatar', LightSnow = 'gyenge havazás', Snow = 'havazás',
+  HeavySnow = 'erős havazás', LightSleet = 'gyenge havas eső', Sleet = 'havas eső', HeavySleet = 'erős havas eső', Squalls = 'szélrohamok',
+  Tornado = 'tornádó', Hurricane = 'hurrikán', Hail = 'jégeső',
+}
+telemetry.weatherNames = weatherNames
+local function cnum(v, digits)
+  v = tonumber(v)
+  if not v or v ~= v or v <= -1e6 or v >= 1e6 then return nil end
+  local m = 10 ^ (digits or 0)
+  return math.floor(v * m + 0.5) / m
+end
+local function weatherName(code)
+  if code == nil then return nil end
+  local okT, wt = pcall(function() return ac.WeatherType end)
+  if okT and type(wt) == 'table' then
+    for k, v in pairs(wt) do if v == code then return weatherNames[k] or tostring(k) end end
+  end
+  return nil
+end
+function telemetry.conditions(car)
+  local c = {}
+  if not car then return c end
+  pcall(function()
+    local ci = car.compoundIndex
+    if ci ~= nil then c.compound = ci end
+    for _, fname in ipairs({ 'getTyresLongName', 'getTyresName' }) do
+      local f = ac[fname]
+      if not c.tyre and callable(f) then
+        local ok, n = pcall(f, car.index or 0, ci)
+        if ok and n and tostring(n) ~= '' then c.tyre = tostring(n) end
+      end
+    end
+  end)
+  local psi, temp = {}, {}
+  local okW = pcall(function()
+    for i = 0, 3 do
+      local w = car.wheels and car.wheels[i]
+      psi[i + 1] = w and cnum(w.tyrePressure, 1) or nil
+      temp[i + 1] = w and cnum(w.tyreCoreTemperature, 0) or nil
+    end
+  end)
+  local function all4(t)
+    local any = false
+    for i = 1, 4 do if t[i] == nil then return nil end if t[i] > 0 then any = true end end
+    return any and t or nil
+  end
+  if okW then c.psi, c.temp = all4(psi), all4(temp) end
+  pcall(function()
+    local bb = cnum(car.brakeBias, 3)
+    if bb and bb > 0 and bb < 1 then c.brakeBias = bb end
+    local fuel = cnum(car.fuel, 1)
+    if fuel and fuel > 0 then c.fuel = fuel end
+  end)
+  local okS, sim = pcall(ac.getSim)
+  if okS and sim then
+    pcall(function()
+      local h, m = tonumber(sim.timeHours), tonumber(sim.timeMinutes)
+      if h and m then c.time = string.format('%02d:%02d', math.floor(h) % 24, math.floor(m) % 60) end
+      c.weather = weatherName(sim.weatherType)
+      c.air = cnum(sim.ambientTemperature, 0)
+      c.road = cnum(sim.roadTemperature, 0)
+      local g = cnum(sim.roadGrip, 3)
+      if g and g > 0 then c.grip = g end
+      local rain = cnum(sim.rainIntensity, 2)
+      if rain and rain > 0 then c.rain = rain end
+      local wind = cnum(sim.windSpeedKmh, 0)
+      if wind and wind > 0 then c.wind = wind end
+    end)
+  end
+  return c
+end
+
+local function join4(t, fmt) local o = {} for i = 1, 4 do o[i] = string.format(fmt, t[i]) end return table.concat(o, '/') end
+-- one line (the result header, the data sheet): short = without fuel / brake bias / wind
+function telemetry.conditionsText(c, short)
+  if type(c) ~= 'table' then return '' end
+  local parts = {}
+  if c.tyre then parts[#parts + 1] = 'Gumi: ' .. c.tyre end
+  if c.psi then parts[#parts + 1] = join4(c.psi, '%.1f') .. ' psi' end
+  if c.temp then
+    local lo, hi = math.huge, -math.huge
+    for i = 1, 4 do lo, hi = math.min(lo, c.temp[i]), math.max(hi, c.temp[i]) end
+    parts[#parts + 1] = lo == hi and string.format('gumi %.0f °C', lo) or string.format('gumi %.0f–%.0f °C', lo, hi)
+  end
+  if not short and c.brakeBias then parts[#parts + 1] = string.format('fék %.0f%% elöl', c.brakeBias * 100) end
+  if not short and c.fuel then parts[#parts + 1] = string.format('%.0f l üzemanyag', c.fuel) end
+  if c.time then parts[#parts + 1] = c.time end
+  if c.weather then parts[#parts + 1] = c.weather end
+  if c.air then parts[#parts + 1] = string.format('levegő %.0f °C', c.air) end
+  if c.road then parts[#parts + 1] = string.format('aszfalt %.0f °C', c.road) end
+  if c.grip then parts[#parts + 1] = string.format('tapadás %.1f%%', c.grip * 100) end
+  if c.rain then parts[#parts + 1] = string.format('eső %.0f%%', c.rain * 100) end
+  if not short and c.wind then parts[#parts + 1] = string.format('szél %.0f km/h', c.wind) end
+  return table.concat(parts, ' · ')
+end
+
+-- rows for the Eredmény fül: { label, value }
+function telemetry.conditionRows(c)
+  local rows = {}
+  if type(c) ~= 'table' then return rows end
+  local function add(l, v) rows[#rows + 1] = { l, v } end
+  if c.tyre then add('Gumi', c.tyre) end
+  if c.psi then add('Guminyomás (BE / JE / BH / JH)', join4(c.psi, '%.1f'):gsub('/', ' / ') .. ' psi') end
+  if c.temp then add('Gumihőmérséklet (mag)', join4(c.temp, '%.0f'):gsub('/', ' / ') .. ' °C') end
+  if c.brakeBias then add('Fékerő-elosztás', string.format('%.1f%% elöl', c.brakeBias * 100)) end
+  if c.fuel then add('Üzemanyag', string.format('%.1f l', c.fuel)) end
+  if c.time then add('Napszak (a játékban)', c.time) end
+  if c.weather then add('Időjárás', c.weather) end
+  if c.air or c.road then add('Levegő / aszfalt', string.format('%s / %s', c.air and string.format('%.0f °C', c.air) or '–', c.road and string.format('%.0f °C', c.road) or '–')) end
+  if c.grip then add('Tapadás', string.format('%.1f%%', c.grip * 100)) end
+  if c.rain then add('Eső', string.format('%.0f%%', c.rain * 100)) end
+  if c.wind then add('Szél', string.format('%.0f km/h', c.wind)) end
+  if #rows == 0 then add('Adat', 'a CSP ennél az autónál nem adott adatot') end
+  return rows
+end
+
 -- Converts a sample to a compact row.
 function telemetry.pack(s)
   local row = {}

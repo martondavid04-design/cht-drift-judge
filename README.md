@@ -148,6 +148,31 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   átállítás); minimális tempó gyorsgombok (55 / 60 km/h); javítás: „Élesítés visszavonása” utáni
   hiba a Csata nézetben; TOP 5 a Versenyzők fülön (lásd fent).
 
+## 0.5.1 – nincs weboldal: az adatok a játékban és Discordon; új ötletek (F42–F55)
+
+- A weboldal (F28) kikerült: a játékban nincs „Weboldal” gomb, a táblázat-script nem ad HTML-oldalt
+  (`?page=` → kulcs nélkül `{ok:false}`). Helyette nyilvános JSON-lekérések a játéknak:
+  `?action=pilot&name=` (futások, napi legjobb pályánként, dobogók, csaták, egymás elleni mérlegek),
+  `?action=h2h&a=&b=`, `?action=judges`, `?action=layoutversions&track=&name=`. A Versenyek lapon két új
+  oszlop: `Csaták` (`[kör, a, b, győztes 1/2, OMT]`) és `Bírók` (`{bíró: [szavazat, egyezett, OMT]}`) –
+  a 0.5.1 előtti versenyeknél az első lekéréskor a fájlból töltődnek ki (hívásonként legfeljebb 6).
+- `src/history.lua`: a fenti lekérések gyorsítótárral (120 s); `H.record(a, b, ev)` a táblázat és a mostani
+  verseny csatáit összeadja, egy csatát egyszer (a verseny azonosítója + kör szerint).
+- F42 `src/replay3d.lua`: 3D visszajátszás a futás nyomvonalából (10 Hz: közép, hátsó tengely, szög,
+  sebesség), a tandem nyomvonalakból (most már az autó irányával: `hx`, `hz`) és a szellem / TOP 1
+  sorozatból; körvonal (`draw3d.carBox`), nyom, felirat a zóna pontjával; lejátszás valós időben.
+- F43 / F48 a közvetítésen (`B.voteBanner`, `B.drawNext`, új képernyő: `next`, kódja 5 az élő üzenetben).
+- F45 `E.chat`: sorban, 1,5 mp-enként, csak a versenyigazgató gépéről, `ev.chat = false` kikapcsolja.
+- F47 `bracket.judgeStats(br)`; F52 `src/layoutdiff.lua` + `src/ui_compare.lua` (+ `draw3d.drawCompare`);
+  F53 `telemetry.conditions(car)` a futás fejlécében (`header.conditions`), a futás üzenetében
+  (`conditions` szövegként → Futások lap `Körülmények` oszlop).
+- F55: a verseny Discord-üzenete élő sorral (`dcLive_`), és ha csak az élő sor változott, az üzenet a
+  képe megtartásával szerkesztődik (nincs új QuickChart-kép).
+- Javítás: a szerep szerinti bírók (kijelölés nélkül) számítanak az ellenőrzőlistában és a
+  szavazás-emlékeztetőben (`E.judgeList`).
+- Tesztek: `tests/smoke_051.py` (a 0.5.0 minden részének ellenőrzése), `tests/smoke_051b.py` (a 0.5.1
+  újdonságai, angol módban is), `node tests/gs_051.js` (a script 0.5.1 részei).
+
 ## 0.5.0 – egy eredmény mindenkinek, az elfogadott ötletek (F01–F41)
 
 - `src/official.lua`: a bíró / néző gépe a követett autó saját mérését a pilóta gépének netsync
@@ -166,7 +191,7 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
 - Táblázat-script: szép pályanevek, új pályacsúcs külön üzenetben, ágrajz-kép (QuickChart graphviz),
   Facebook-kép (`?action=fbimage`, logó: Script Properties `LOGO_URL`, `action=discord&do=logo`),
   verseny-bejelentő, heti összefoglaló (hétfő 8 után az első futás indítja), bajnokság
-  (`?action=season`), eredmény-weboldal (`?page=home|track|event|pilot|season`).
+  (`?action=season`). (Az eredmény-weboldal a 0.5.1-ben kikerült.)
 - Angol felület (F41): `src/lang.lua` a ui.* szövegrajzoló függvényeket angol módban becsomagolja, és
   kirajzolás előtt fordít (pontos szöveg → `string.format`-minta → sorok / részek → töredékek → „Címke:
   érték”), gyorsítótárral; magyarul az eredeti függvények futnak. A szótár (`src/lang_en.lua`) a
@@ -185,6 +210,6 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_050.py` – offline tesztek CSP-csonkkal;
-  `node tests/gs_top.js`, `node tests/gs_discord.js`, `node tests/gs_050.js` – az adattáblázat-script TOP listája, Discord-része és a 0.5.0 részei
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_051b.py` – offline tesztek CSP-csonkkal;
+  `node tests/gs_top.js`, `node tests/gs_discord.js`, `node tests/gs_050.js`, `node tests/gs_051.js` – az adattáblázat-script TOP listája, Discord-része, a 0.5.0 és a 0.5.1 részei
   (`pip install lupa`)

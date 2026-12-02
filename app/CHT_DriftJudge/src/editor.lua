@@ -12,6 +12,7 @@ local storage = require('src/storage')
 local draw3d = require('src/draw3d')
 local U = require('src/ui_common')
 local DecelUI = require('src/ui_decel')
+local Compare = require('src/ui_compare')   -- 0.5.1 (F52)
 
 local editor = {}
 
@@ -54,7 +55,8 @@ local sources = {
   { id = 'center', label = 'Autó közepe' },
 }
 
-function editor.init(a) app = a end
+function editor.init(a) app = a; Compare.init(a) end
+editor.compare = Compare
 
 -- Selects a zone (used by the Teendők panel, the global search and the Eredmény tab).
 function editor.selectZone(i)
@@ -728,6 +730,9 @@ local function layoutFiles()
   else
     ui.textColored(string.format('Zónák max pontja összesen: %g (arányosítás kikapcsolva).', layoutMod.totalMaxPoints(app.layout, app.cfg)), U.col.dim)
   end
+  -- 0.5.1 (F52): what changed against another version
+  ui.offsetCursorY(4)
+  Compare.panel()
 end
 
 -- Label of a zone in the zone list (also used by the offline tests).

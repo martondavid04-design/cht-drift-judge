@@ -309,6 +309,7 @@ function M.run(record)
     type = 'run', runId = runId, tag = tagNames[record.tag] or record.tag or (h.spectated and 'futás (néző gépén)' or 'futás'),
     driver = h.driver, car = h.car, track = h.track, layout = record.layoutName, judgedBy = h.judgedBy,
     test = h.test, trackName = h.trackName,   -- 0.5.0: the test's number (F40), the track's name (F25)
+    conditions = type(h.conditions) == 'table' and clip(require('src/telemetry').conditionsText(h.conditions), 390) or nil, -- 0.5.1 (F53)
     summary = {
       time = h.time,
       final = res and res.final, line = sp.line, angle = sp.angle, style = sp.style,

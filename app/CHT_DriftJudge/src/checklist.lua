@@ -78,7 +78,7 @@ function C.items(app)
   if ev then
     local needed = E.judgeNeeded()
     local on = {}
-    for _, j in ipairs(ev.judges or {}) do
+    for _, j in ipairs(E.judgeList()) do
       local idx = E.carOf(j)
       if idx ~= nil and connected(idx) then on[#on + 1] = j end
     end

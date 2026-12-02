@@ -7,6 +7,7 @@ local platform = require('src/platform')
 local bracket = require('src/bracket')
 local decelmap = require('src/decelmap')
 local checklist = require('src/checklist')
+local History = require('src/history')
 
 local V = {}
 
@@ -101,10 +102,6 @@ local function noEvent(app, E)
   U.text('A táblázatban: ' .. (f.state == 'loading' and 'keresés…' or (f.state == 'error' and ('nem sikerült (' .. tostring(f.error) .. ')') or 'még nem kerestem')), 12, U.col.dim)
   ui.sameLine(0, 10)
   if U.button('Keresés a táblázatban##evFind', 0, f.state == 'loading', 'A pályán futó (vagy legutóbbi) verseny betöltése a közös táblázatból.') then E.fetchLatest() end
-  ui.sameLine(0, 10)
-  if U.button('Eredmény-weboldal##evWeb', 0, false, 'A közös táblázat eredmény-oldala a böngészőben: versenyek dobogóval, bajnokságok, pályacsúcsok, pilóták oldala (F28). A linket Discordra / Facebookra is ki lehet tenni.') then
-    if not E.openWebsite('home') and app.status then app.status('A weboldal nem nyitható meg ezen a gépen.', U.col.orange) end
-  end
   for i, e in ipairs(E.remoteList or {}) do
     if i > 6 then break end
     U.text(string.format('%s · %s · %s · vezeti: %s', tostring(e.name), tostring(e.updated or ''), phaseText[e.phase] or tostring(e.phase), tostring(e.director or '?')), 12, U.col.dim)
@@ -160,6 +157,12 @@ local function settingsPanel(app, E)
   if U.button((dc and '● ' or '○ ') .. 'Discord: az állás és a végeredmény a csatornára##evDiscord', 0, false,
     'Ha a táblázat scriptjében be van állítva a verseny Discord-webhookja, a verseny állása egy üzenetben a csatornára megy, és minden változáskor frissül (a végén dobogó-képpel). Próbaversenynél kapcsold ki: a már elküldött üzenet is törlődik.') then
     E.setDiscord(not dc)
+  end
+  -- F45 (0.5.1): the main moments in the game chat
+  local chat = ev.chat ~= false
+  if U.button((chat and '● ' or '○ ') .. 'Chat-üzenetek a játékban##evChat', 0, false,
+    'A verseny fő pillanatai a szerver chatjébe is mennek (ezen a gépen, a versenyigazgatóén): ki fut most a kvalifikációban, a tandem futás élesítése, a továbbjutó (a szavazatok aránya), One More Time, a végeredmény. Legfeljebb 1,5 mp-enként egy üzenet.') then
+    E.setChat(not chat)
   end
   ui.offsetCursorY(4)
   -- championship (F06)
@@ -263,7 +266,8 @@ local function header(app, E, ev)
     -- what the broadcaster's HUD shows (0.4.1): the director switches it, the broadcaster's PC follows
     U.text('Közvetítői kép:', 12, U.col.dim)
     local cur = ev.screen or 'auto'
-    for _, sc in ipairs({ { 'auto', 'Automatikus', 'Csata közben a párosítás és a két autó, a döntés után 10 mp-cel az ágrajz; kvalifikációban a kvali-táblázat.' },
+    for _, sc in ipairs({ { 'auto', 'Automatikus', 'A csata előtt a „Következő csata” kártya, csata közben a párosítás és a két autó, a döntés után 10 mp-cel az ágrajz; kvalifikációban a kvali-táblázat.' },
+      { 'next', 'Következő csata', 'A következő csata kártyája nagyban: a két pilóta, a kvalifikációs helyük és pontjuk, hogyan jutottak ide, és az egymás elleni mérlegük a korábbi versenyekből (F48, F49).' },
       { 'battle', 'Csata', 'A párosítás és a két autó adatai.' }, { 'bracket', 'Ágrajz', 'A teljes tábla a képernyőn (a győztesek zölddel, a mostani csata kiemelve).' },
       { 'quali', 'Kvali-táblázat', 'A kvalifikáció végeredménye nagyban (legfeljebb 32 sor).' },
       { 'top', 'TOP 5', 'A pálya 5 legjobbja a közös adattáblázatból (pl. szünetben).' } }) do
@@ -684,6 +688,17 @@ local function battleView(app, E, ev)
   local roundName = ev.bracket.rounds[b.round] and ev.bracket.rounds[b.round].name or ''
   ui.offsetCursorY(4)
   U.text(string.format('%s · %s%s  –  %s%s', roundName, b.seedA and ('(' .. b.seedA .. ') ') or '', tostring(b.a), b.seedB and ('(' .. b.seedB .. ') ') or '', tostring(b.b)), 20, U.col.text, true)
+  -- F49 (0.5.1): their earlier battles (every competition in the data sheet + this one)
+  do
+    local wa, wb, n, fromSheet, hstate = History.record(b.a, b.b, ev)
+    local txt
+    if n > 0 then txt = string.format('Egymás ellen: %s %d – %d %s%s', tostring(b.a), wa, wb, tostring(b.b), fromSheet and '' or ' (ebben a versenyben)')
+    elseif hstate == 'loading' then txt = 'Egymás elleni mérleg: betöltés…'
+    elseif hstate == 'error' then txt = 'Egymás elleni mérleg: nem sikerült lekérni'
+    else txt = 'Még nem találkoztak csatában' .. ((hstate == 'off') and ' (ebben a versenyben)' or '') end
+    U.text(txt, 13, n > 0 and U.col.yellow or U.col.dim, n > 0)
+    U.tip('A két pilóta korábbi csatái a közös adattáblázatból (minden verseny), és ennek a versenynek a csatái.')
+  end
   local st = director and cur and cur.state or (live and live.battle == b.id and live.phase) or 'idle'
   U.text('Állapot: ' .. (stateText[st] or st) .. (b.omt and ' · One More Time' or ''), 13, st == 'running' and U.col.green or U.col.dim)
   if director and not b.winner then
@@ -823,8 +838,6 @@ local function standingsView(app, E, ev)
       if not ok and app.status then app.status('A közös adattáblázat nem érhető el ezen a gépen.', U.col.orange) end
     end
   end
-  ui.sameLine(0, 8)
-  if U.button('Weboldal##evStWeb', 0, false, 'A verseny oldala a közös eredmény-weboldalon (F28).') then E.openWebsite('event', { id = ev.id }) end
   ui.sameLine(0, 12)
   U.text(ev.discord ~= false and 'Discordra is megy (ha a webhook be van állítva a táblázat scriptjében).' or 'Discord: kikapcsolva ennél a versenynél.', 12, U.col.dim)
   U.text('Győztes 1., döntős 2.; a korábbi körök kiesői a kvalifikációs helyük szerint (amíg a kör tart: tól–ig). A táblába be nem jutottak a kvalifikáció szerint.', 12, U.col.dim)
@@ -840,6 +853,51 @@ local function standingsView(app, E, ev)
     U.text(e.out and tostring(e.why or 'kiesett a kvalifikációban') or tostring(e.stage), 12, e.place == 1 and U.col.green or U.col.dim)
     if e.quali and e.stage ~= 'Kvalifikáció' then ui.sameLine(440); U.text(string.format('kvali %d.', e.quali), 12, U.col.dim) end
     if e.best then ui.sameLine(440); U.text('legjobb ' .. U.t1(e.best), 12, U.col.dim) end
+  end
+  V.judgesPanel(app, E, ev)
+end
+
+-- F47 (0.5.1): how the judges voted – this competition, and every competition from the data sheet
+local showAllJudges = false
+function V.judgesPanel(app, E, ev)
+  local st = bracket.judgeStats(ev.bracket)
+  if #st.judges == 0 and not showAllJudges then
+    if ev.bracket then
+      ui.offsetCursorY(6)
+      U.text('Bírói egyetértés: még nincs eldöntött csata szavazással.', 12, U.col.dim)
+      ui.sameLine(0, 8)
+      if U.button('Minden verseny##evJAll', 0, false, 'A bírók szavazatai az összes versenyből (a közös adattáblázatból).') then showAllJudges = true end
+    end
+    return
+  end
+  ui.offsetCursorY(6)
+  U.text('Bírói egyetértés ebben a versenyben', 14, U.col.text, true)
+  U.tip('Hányszor egyezett a bíró szavazata a csata döntésével (az OMT-re adott szavazat akkor egyezik, ha One More Time lett). Csak tájékoztató: a bírók nem ugyanazt látják, és a döntést a többség hozza.')
+  for _, j in ipairs(st.judges) do
+    local f = j.votes > 0 and j.agree / j.votes or 0
+    U.text(j.name, 13, U.col.text)
+    ui.sameLine(200)
+    U.bar(140, 6, f, f >= 0.8 and U.col.green or (f >= 0.6 and U.col.yellow or U.col.orange))
+    ui.sameLine(360)
+    U.text(string.format('%d / %d egyezett (%.0f%%)%s', j.agree, j.votes, f * 100, j.omt > 0 and string.format(' · %d× OMT', j.omt) or ''), 12, U.col.dim)
+  end
+  if st.manual > 0 then U.text(string.format('%d csatában a versenyigazgató döntött kézzel.', st.manual), 12, U.col.dim) end
+  if U.button((showAllJudges and '▾ ' or '▸ ') .. 'Minden verseny##evJAll2', 0, false, 'A bírók szavazatai az összes versenyből (a közös adattáblázatból).') then showAllJudges = not showAllJudges end
+  if not showAllJudges then return end
+  local e = History.judges()
+  if e.state == 'loading' and not e.data then U.text('betöltés…', 12, U.col.dim) return end
+  if e.state == 'off' then U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim) return end
+  if e.state == 'error' and not e.data then U.text('Nem sikerült lekérni: ' .. tostring(e.error), 12, U.col.orange) return end
+  local list = e.data and e.data.judges or {}
+  if #list == 0 then U.text('Még nincs szavazás a táblázatban.', 12, U.col.dim) return end
+  for _, j in ipairs(list) do
+    local f = (j.votes or 0) > 0 and (j.agree or 0) / j.votes or 0
+    U.text(tostring(j.name), 13, U.col.text)
+    ui.sameLine(200)
+    U.bar(140, 6, f, f >= 0.8 and U.col.green or (f >= 0.6 and U.col.yellow or U.col.orange))
+    ui.sameLine(360)
+    U.text(string.format('%d / %d egyezett (%.0f%%) · %d verseny%s', j.agree or 0, j.votes or 0, f * 100, j.events or 0,
+      (j.omt or 0) > 0 and string.format(' · %d× OMT', j.omt) or ''), 12, U.col.dim)
   end
 end
 
