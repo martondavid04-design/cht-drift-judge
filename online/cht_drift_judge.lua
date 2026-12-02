@@ -3494,7 +3494,8 @@ local function post()
 end
 
 -- New competition (this PC directs it).
-function E.create(name)
+function E.create(name, opts)
+  opts = opts or {}
   local okT, t = pcall(os.date, '%Y%m%d-%H%M%S')
   local id = 'v' .. ((okT and t) or tostring(math.floor(clock())))
   E.ev = {
@@ -3504,6 +3505,7 @@ function E.create(name)
     director = { name = ownName(), steamId = platform.steamID() },
     judgeCount = 2, judges = {}, phase = 'quali', discord = true,
     season = '', round = '',            -- 0.5.0 (F06): championship name and round (points in the data sheet)
+    start = tostring(opts.start or ''), announceSeq = opts.announce and 1 or 0, -- 0.5.0 (F24): Discord announcement
     quali = { from = now(), manual = {}, table = {} },
     current = nil, log = {},
   }
@@ -3519,6 +3521,39 @@ function E.setDiscord(on)
   if not ev or not E.isDirector() then return end
   ev.discord = on and true or false
   E.touch(on and 'Discord: az állás a csatornára megy' or 'Discord: kikapcsolva (az elküldött üzenet törlődik)')
+end
+
+-- F24: (again) an announcement to the competition's Discord channel (the data sheet sends it).
+function E.announce(start)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  if start ~= nil then ev.start = tostring(start) end
+  ev.announceSeq = (tonumber(ev.announceSeq) or 0) + 1
+  E.touch('bejelentés Discordra' .. ((ev.start or '') ~= '' and (' (kezdés: ' .. ev.start .. ')') or ''))
+end
+
+-- F22: the square result picture for Facebook (the data sheet makes it) – opened in the browser.
+function E.openFacebookImage(cb)
+  local ev = E.ev
+  if not ev then return false end
+  if not (app and app.upload and app.upload.target():find('^https://')) then return false end
+  storage.fetchJSON(E.url('fbimage', { id = ev.id }), function(err, data)
+    local ok = not err and type(data) == 'table' and data.ok == true and type(data.url) == 'string'
+    if ok and callable(os.openURL) then pcall(os.openURL, data.url) end
+    if cb then cb(ok, ok and data.url or tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz')) end
+  end)
+  return true
+end
+
+-- F28: the results website (the data sheet's page) in the browser.
+function E.openWebsite(page, params)
+  if not (app and app.upload and app.upload.target():find('^https://')) or not callable(os.openURL) then return false end
+  local p = { }
+  for k, v in pairs(params or {}) do p[k] = v end
+  local u = app.upload.target() .. '?page=' .. tostring(page or 'home')
+  for k, v in pairs(p) do u = u .. '&' .. k .. '=' .. tostring(v):gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end) end
+  local ok = pcall(os.openURL, u)
+  return ok
 end
 
 function E.standings()
@@ -13256,6 +13291,10 @@ local function topPanel(app, list)
   ui.sameLine(0, 12)
   if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
   ui.sameLine(0, 6)
+  if U.button('Weboldal##drvTopWeb', 0, false, 'A közös eredmény-weboldal a böngészőben: pályacsúcsok, versenyek, pilóták (F28).') then
+    if app.event and app.event.openWebsite then app.event.openWebsite('home') end
+  end
+  ui.sameLine(0, 6)
   if U.button('Másolás##drvTopC', 0, not (Top.list and #Top.list > 0), 'A TOP lista a vágólapra kerül (Discordra, Facebookra).') then
     if callable(ac.setClipboardText) then pcall(ac.setClipboardText, Top.text(layoutName)) end
     if app.status then app.status('A TOP lista a vágólapon.', U.col.green) end
@@ -13397,6 +13436,7 @@ local V = {}
 
 local view = nil              -- 'quali' | 'bracket' | 'battle' | 'log' (nil = by the phase)
 local newName = 'CHT verseny'
+local newStart, newAnnounce = '', false
 local dedDraft = {}
 local showSettings = false
 local showCheck = nil         -- nil = open while something is missing
@@ -13453,9 +13493,16 @@ local function noEvent(app, E)
     ui.sameLine(0, 8)
     if U.button('Új verseny indítása##evCreate', 0, false, 'Létrehozza a versenyt ezzel a pályatervvel (' .. tostring(app.layout and app.layout.name) .. '). '
       .. 'A kvalifikáció most kezdődik: csak az ezután futott körök számítanak. Te leszel a versenyigazgató; a gépeden megmarad.') then
-      E.create(newName)
+      E.create(newName, { start = newStart, announce = newAnnounce })
       view = 'quali'
     end
+    -- F24: start time and the announcement on Discord
+    ui.setNextItemWidth(160)
+    local st = ui.inputText('Kezdés (pl. ma 20:00)##evNewStart', newStart)
+    if type(st) == 'string' then newStart = st end
+    ui.sameLine(0, 12)
+    if ui.checkbox('Bejelentés Discordra##evNewAnn', newAnnounce) then newAnnounce = not newAnnounce end
+    U.tip('A verseny-csatornára egy bejelentő üzenet megy (név, pálya, kezdés, bajnokság) – ha a táblázat scriptjében be van állítva a webhook. Próbaversenynél hagyd kikapcsolva.')
     local list = E.list()
     if #list > 0 then
       ui.offsetCursorY(6)
@@ -13478,6 +13525,10 @@ local function noEvent(app, E)
   U.text('A táblázatban: ' .. (f.state == 'loading' and 'keresés…' or (f.state == 'error' and ('nem sikerült (' .. tostring(f.error) .. ')') or 'még nem kerestem')), 12, U.col.dim)
   ui.sameLine(0, 10)
   if U.button('Keresés a táblázatban##evFind', 0, f.state == 'loading', 'A pályán futó (vagy legutóbbi) verseny betöltése a közös táblázatból.') then E.fetchLatest() end
+  ui.sameLine(0, 10)
+  if U.button('Eredmény-weboldal##evWeb', 0, false, 'A közös táblázat eredmény-oldala a böngészőben: versenyek dobogóval, bajnokságok, pályacsúcsok, pilóták oldala (F28). A linket Discordra / Facebookra is ki lehet tenni.') then
+    if not E.openWebsite('home') and app.status then app.status('A weboldal nem nyitható meg ezen a gépen.', U.col.orange) end
+  end
   for i, e in ipairs(E.remoteList or {}) do
     if i > 6 then break end
     U.text(string.format('%s · %s · %s · vezeti: %s', tostring(e.name), tostring(e.updated or ''), phaseText[e.phase] or tostring(e.phase), tostring(e.director or '?')), 12, U.col.dim)
@@ -13556,6 +13607,12 @@ local function settingsPanel(app, E)
   U.text(string.format('Pontok: 1. %d · 2. %d · 3. %d · 4. %d · 5–8. %d–%d · 9–16. %d–%d · 17–32. %d–%d · csak kvali %d · kvali 1–3. +%d/+%d/+%d',
     E.seasonPoints[1], E.seasonPoints[2], E.seasonPoints[3], E.seasonPoints[4], E.seasonPoints[5], E.seasonPoints[8], E.seasonPoints[9], E.seasonPoints[16],
     E.seasonPoints[17], E.seasonPoints[32], E.seasonQualiOnly, E.seasonQualiBonus[1], E.seasonQualiBonus[2], E.seasonQualiBonus[3]), 11, U.col.dim)
+  ui.offsetCursorY(4)
+  if U.button('Bejelentés Discordra' .. ((ev.announceSeq or 0) > 0 and ' (újra)' or '') .. '##evAnnounce', 0, ev.discord == false,
+    'Egy bejelentő üzenet a verseny-csatornára: név, pálya, kezdés' .. ((ev.start or '') ~= '' and (' (' .. ev.start .. ')') or '') .. ', bajnokság. A táblázat scriptje küldi.') then
+    E.announce()
+    if app.status then app.status('Bejelentés: a következő mentéssel megy Discordra.', U.col.green) end
+  end
   ui.offsetCursorY(4)
   local ac_ = E.autoCall
   if U.button((ac_ and '● ' or '○ ') .. 'Hívás magától##evAutoCall', 0, false,
@@ -14181,6 +14238,17 @@ local function standingsView(app, E, ev)
     if callable(ac.setClipboardText) then pcall(ac.setClipboardText, E.standingsText()) end
     if app.status then app.status('Az állás a vágólapon.', U.col.green) end
   end
+  if ev.phase == 'done' then
+    ui.sameLine(0, 8)
+    if U.button('Facebook-kép##evFb', 0, false, 'A végeredmény négyzetes képe (dobogó, 4–8. hely, a verseny neve, a CHT logó, ha be van állítva) a böngészőben – letölthető, posztolható (F22).') then
+      local ok = E.openFacebookImage(function(done, info)
+        if app.status then app.status(done and 'A Facebook-kép megnyílt a böngészőben.' or ('A kép nem készült el: ' .. tostring(info)), done and U.col.green or U.col.orange) end
+      end)
+      if not ok and app.status then app.status('A közös adattáblázat nem érhető el ezen a gépen.', U.col.orange) end
+    end
+  end
+  ui.sameLine(0, 8)
+  if U.button('Weboldal##evStWeb', 0, false, 'A verseny oldala a közös eredmény-weboldalon (F28).') then E.openWebsite('event', { id = ev.id }) end
   ui.sameLine(0, 12)
   U.text(ev.discord ~= false and 'Discordra is megy (ha a webhook be van állítva a táblázat scriptjében).' or 'Discord: kikapcsolva ennél a versenynél.', 12, U.col.dim)
   U.text('Győztes 1., döntős 2.; a korábbi körök kiesői a kvalifikációs helyük szerint (amíg a kör tart: tól–ig). A táblába be nem jutottak a kvalifikáció szerint.', 12, U.col.dim)

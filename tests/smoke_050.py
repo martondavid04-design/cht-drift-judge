@@ -540,8 +540,36 @@ def pilot_training():
     check(P.on is False, 'leállítva')
     check(not errors(g), 'nincs hiba')
 
+
+def discord_client():
+    print('A játékból: bejelentés, Facebook-kép, eredmény-weboldal (F22, F24, F28):')
+    L, g, stub, app = app_base(cars=2)
+    fake_clock(L)
+    L.execute("os.openURL = function(u) STUB.opened = u end")
+    E = req(L, 'src/event')
+    ev = E.create('Bajnoki forduló', L.table_from({'start': 'ma 20:00', 'announce': True}))
+    check(ev.announceSeq == 1 and ev.start == 'ma 20:00', 'új verseny „Bejelentés Discordra” bepipálva: announceSeq = 1, kezdés: ma 20:00')
+    advance(stub, 4)
+    posts = posts_of(stub, 'event')
+    evj = json.loads(posts[-1]['eventText']) if posts else {}
+    check(evj.get('announceSeq') == 1 and evj.get('start') == 'ma 20:00', 'a táblázatba küldött versenyben benne van (a script ebből küldi)')
+    E.announce()
+    check(ev.announceSeq == 2, 'újra bejelentés: announceSeq = 2')
+    url = E.url('fbimage', L.table_from({'id': ev.id}))
+    stub.webResponses[url] = json.dumps({'ok': True, 'url': 'https://quickchart.io/watermark?mainImageUrl=x'})
+    ok = E.openFacebookImage()
+    advance(stub, 1)
+    check(ok and stub.opened == 'https://quickchart.io/watermark?mainImageUrl=x', 'Facebook-kép: a böngészőben megnyílik a script adta cím')
+    E.openWebsite('pilot', L.table_from({'name': 'Béla Kiss'}))
+    check(str(stub.opened).endswith('?page=pilot&name=B%C3%A9la%20Kiss'), 'eredmény-weboldal: ?page=pilot&name=… (%s)' % str(stub.opened)[-40:])
+    V = req(L, 'src/ui_event')
+    V.setView('standings')
+    for _ in range(2):
+        g.script.windowMain(0.016)
+    check(not errors(g), 'nincs hiba')
+
 # ---------------------------------------------------------------------------------------------------
-SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features, pilot_training]
+SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features, pilot_training, discord_client]
 
 
 def main():

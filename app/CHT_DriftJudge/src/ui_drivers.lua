@@ -326,6 +326,10 @@ local function topPanel(app, list)
   ui.sameLine(0, 12)
   if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
   ui.sameLine(0, 6)
+  if U.button('Weboldal##drvTopWeb', 0, false, 'A közös eredmény-weboldal a böngészőben: pályacsúcsok, versenyek, pilóták (F28).') then
+    if app.event and app.event.openWebsite then app.event.openWebsite('home') end
+  end
+  ui.sameLine(0, 6)
   if U.button('Másolás##drvTopC', 0, not (Top.list and #Top.list > 0), 'A TOP lista a vágólapra kerül (Discordra, Facebookra).') then
     if callable(ac.setClipboardText) then pcall(ac.setClipboardText, Top.text(layoutName)) end
     if app.status then app.status('A TOP lista a vágólapon.', U.col.green) end

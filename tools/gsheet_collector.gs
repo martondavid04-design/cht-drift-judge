@@ -48,7 +48,8 @@ const ROLES = ['pilot', 'judge', 'streamer'];
 const SHEETS = {
   'Futások': ['Érkezett', 'Futás ideje', 'Típus', 'Pilóta', 'Autó', 'Pálya', 'Pályaterv', 'Verzió', 'Mód', 'Pont', 'Line', 'Angle',
     'Stílus', 'Nullás', 'Nullás oka', '1 kerék', '2 kerék', 'Korrekció', 'Fal', 'Túldobás', 'Idő (s)', 'Átlagseb. (km/h)',
-    'Max. szög', 'Felvétel (KB)', 'Futás ID', 'Munkamenet', 'Bírálta (néző gépe)', 'Felvétel fájl', 'Eredmény (JSON, rövidítve)'],
+    'Max. szög', 'Felvétel (KB)', 'Futás ID', 'Munkamenet', 'Bírálta (néző gépe)', 'Felvétel fájl', 'Eredmény (JSON, rövidítve)',
+    'Teszt', 'Pálya neve'],
   'Debug': ['Érkezett', 'Pilóta', 'Verzió', 'Mód', 'Szint', 'Hol', 'Üzenet', 'Részletek (JSON)', 'Munkamenet'],
   'Belépések': ['Érkezett', 'Pilóta', 'Steam ID', 'Autó', 'Pálya', 'Pályaterv', 'Verzió', 'Mód', 'CSP', 'Szerep', 'Admin',
     'Szerver', 'Képességek (JSON)', 'Munkamenet'],
@@ -56,7 +57,7 @@ const SHEETS = {
     'Adat (gzip, base64) →'],
   'Szerepek': ['Idő', 'Steam ID', 'Név', 'Szerep', 'Kijelölte', 'Kijelölő Steam ID', 'Kijelölő admin', 'Szerver', 'Verzió', 'Munkamenet'],
   'Versenyek': ['Frissítve', 'Verseny ID', 'Név', 'Változat', 'Fázis', 'Pálya', 'Pályaterv', 'Versenyigazgató', 'Steam ID', 'Szerver',
-    'Verzió', 'Fájl', 'Bájt', 'Munkamenet'],
+    'Verzió', 'Fájl', 'Bájt', 'Munkamenet', 'Bajnokság', 'Forduló', 'Dobogó'],
 };
 const EVENT_MAX = 4 * 1024 * 1024;   // egy verseny legfeljebb ennyi karakter (JSON)
 const LAYOUT_MAX = 3 * 1024 * 1024;  // egy pályaterv legfeljebb ennyi karakter
@@ -64,7 +65,16 @@ const TOP_CACHE = 300;               // a TOP lista ennyi másodpercig a gyorsí
 const TOP_DAYS = [0, 1, 7, 30];      // időszak: 0 = mind, 1 = ma, 7 / 30 = az utolsó napok
 const DC_HOOK_RE = /^https:\/\/(?:ptb\.|canary\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
 const DC_IMAGE_URL = 'https://quickchart.io/chart'; // a dobogó-kép rajzolója (Chart.js; ha nem megy: kép nélkül)
+const QC_CREATE = 'https://quickchart.io/chart/create';   // 0.5.0: rövid kép-cím (a logóhoz és a játékbeli gombhoz)
+const QC_WATERMARK = 'https://quickchart.io/watermark';   // 0.5.0: logó a Facebook-képre (LOGO_URL a Script Properties-ben)
+const QC_GRAPHVIZ = 'https://quickchart.io/graphviz';     // 0.5.0: az ágrajz képe (Graphviz)
+// 0.5.0 (F06): bajnoki pontok – ugyanaz, mint a program src/event.lua E.seasonPoints
+const SEASON_POINTS = [100, 88, 81, 75, 69, 68, 67, 66, 50, 49, 48, 47, 46, 45, 44, 43,
+  32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17];
+const SEASON_QUALI_ONLY = 10;
+const SEASON_QUALI_BONUS = [3, 2, 1];
 
+const headerChecked_ = {};
 function sheet_(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(name);
@@ -73,6 +83,17 @@ function sheet_(name) {
     const head = SHEETS[name];
     sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
     sh.setFrozenRows(1);
+    headerChecked_[name] = true;
+  } else if (!headerChecked_[name]) {
+    // 0.5.0: new columns at the end of an existing sheet (Futások: Teszt, Pálya neve; Versenyek: Bajnokság, …)
+    headerChecked_[name] = true;
+    try {
+      const head = SHEETS[name];
+      const first = sh.getRange(1, 1, 1, head.length).getValues()[0];
+      const missing = [];
+      for (let i = 0; i < head.length; i++) if (String(first[i] || '') === '') missing.push(i);
+      if (missing.length && missing[0] >= 10) sh.getRange(1, missing[0] + 1, 1, head.length - missing[0]).setValues([head.slice(missing[0])]).setFontWeight('bold');
+    } catch (err) { /* a fejléc nem fontos */ }
   }
   return sh;
 }
@@ -201,8 +222,9 @@ function run_(m, file) {
     c.mode, num_(s.final), num_(s.line), num_(s.angle), num_(s.style), s.zero ? 'igen' : '', txt_(s.zeroReason, 300),
     num_(s.oneWheel), num_(s.twoWheel), num_(s.corrections), num_(s.wallSaves), num_(s.overRot), num_(s.duration),
     num_(s.avgSpeed), num_(s.maxAngle), file ? file.kb : '', txt_(runId, 40), c.session, txt_(m.judgedBy, 80),
-    file ? txt_(file.id, 80) : '', txt_(JSON.stringify(m.result || {}), JSON_CELL)]);
+    file ? txt_(file.id, 80) : '', txt_(JSON.stringify(m.result || {}), JSON_CELL), txt_(m.test, 24), txt_(m.trackName, 120)]);
   topInvalidate_(m.track, m.layout);
+  try { trackNameSet_(m.track, m.trackName); } catch (err) { /* nem fontos */ }
   return { ok: true, run: runId, file: file ? file.id : null };
 }
 
@@ -231,13 +253,14 @@ function topInvalidate_(track, layout) {
   } catch (err) { /* a gyorsítótár nem fontos */ }
 }
 function clean_(v) { return String(v === undefined || v === null ? '' : v).replace(/^'/, ''); }
-function topCompute_(track, layout, days) {
+function topCompute_(track, layout, days, car) {
   const sh = sheet_('Futások');
   const last = sh.getLastRow();
-  const res = { drivers: 0, runs: 0, top: [], updated: now_() };
+  const res = { drivers: 0, runs: 0, top: [], updated: now_(), cars: [], byCar: [] };
   if (last < 2) return res;
   const a = sh.getRange(2, 1, last - 1, 14).getValues();   // Érkezett … Nullás
-  const b = sh.getRange(2, 26, last - 1, 2).getValues();   // Munkamenet, Bírálta
+  const b = sh.getRange(2, 26, last - 1, 3).getValues();   // Munkamenet, Bírálta, Felvétel fájl
+  const carCount = {}, carBest = {};
   // the installed app counts only when that session was on a server (Belépések → Szerver)
   let servers = null;
   const onServer = function (session) {
@@ -266,13 +289,21 @@ function topCompute_(track, layout, days) {
     if (since && !(at.getTime() >= since)) continue;
     const name = clean_(r[3]).trim();
     if (!name) continue;
-    count[name] = (count[name] || 0) + 1;
+    const carName = clean_(r[4]).trim();
     const fin = Number(r[9]);
-    if (clean_(r[13]) === 'igen' || !(fin > 0)) continue;
+    const valid = clean_(r[13]) !== 'igen' && fin > 0;
+    // 0.5.0 (F34): every car of the track (for the filter), and the best run per car
+    if (carName) {
+      carCount[carName] = (carCount[carName] || 0) + 1;
+      if (valid && (!carBest[carName] || fin > carBest[carName].final)) carBest[carName] = { car: carName, name: name, final: fin };
+    }
+    if (car && carName !== car) continue;
+    count[name] = (count[name] || 0) + 1;
+    if (!valid) continue;
     runs++;
     const e = { name: name, final: fin, line: Number(r[10]) || 0, angle: Number(r[11]) || 0, style: Number(r[12]) || 0,
-      time: clean_(r[1]) || Utilities.formatDate(at, TZ, 'yyyy-MM-dd HH:mm:ss'), at: at.getTime(), car: clean_(r[4]),
-      layout: clean_(r[6]), version: clean_(r[7]), track: clean_(r[5]) };
+      time: clean_(r[1]) || Utilities.formatDate(at, TZ, 'yyyy-MM-dd HH:mm:ss'), at: at.getTime(), car: carName,
+      layout: clean_(r[6]), version: clean_(r[7]), track: clean_(r[5]), file: clean_(b[i][2]) };
     const o = best[name];
     if (!o || e.final > o.final || (e.final === o.final && (e.line > o.line || (e.line === o.line && (e.angle > o.angle ||
       (e.angle === o.angle && (e.style > o.style || (e.style === o.style && e.at < o.at)))))))) best[name] = e;
@@ -288,25 +319,31 @@ function topCompute_(track, layout, days) {
   res.drivers = list.length;
   res.runs = runs;
   res.top = list.slice(0, 20).map(function (e) { delete e.at; return e; });
+  res.cars = Object.keys(carCount).sort(function (x, y) { return carCount[y] - carCount[x] || (x < y ? -1 : 1); }).slice(0, 20);
+  res.byCar = Object.keys(carBest).map(function (k) { return carBest[k]; }).sort(function (x, y) { return y.final - x.final; });
   return res;
 }
+// the public list: without the recording file IDs
+function topPublic_(e) { const o = {}; Object.keys(e).forEach(function (k) { if (k !== 'file') o[k] = e[k]; }); return o; }
 function top_(p) {
   const track = runTrack_(p.track);
   if (!track) return { ok: false, error: 'track' };
   const layout = String(p.layout || '').trim().slice(0, 80);
   const days = TOP_DAYS.indexOf(Number(p.days)) >= 0 ? Number(p.days) : 0;
   const n = Math.max(1, Math.min(20, Number(p.n) || 5));
+  const car = String(p.car || '').trim().slice(0, 80);
   const cache = CacheService.getScriptCache();
-  const key = topKey_(track, layout, days);
+  const key = topKey_(track, layout, car ? days + '|' + car : days);
   let res = null;
   const hit = cache.get(key);
   if (hit) { try { res = JSON.parse(hit); } catch (err) { res = null; } }
   if (!res) {
-    res = topCompute_(track, layout, days);
-    try { cache.put(key, JSON.stringify(res), TOP_CACHE); } catch (err) { /* túl nagy: nem baj */ }
+    res = topCompute_(track, layout, days, car);
+    // (a car's list is not cleared by a new run: kept for a minute only)
+    try { cache.put(key, JSON.stringify(res), car ? 60 : TOP_CACHE); } catch (err) { /* túl nagy: nem baj */ }
   }
-  return { ok: true, track: track, layout: layout, days: days, drivers: res.drivers, runs: res.runs, updated: res.updated,
-    top: res.top.slice(0, n) };
+  return { ok: true, track: track, layout: layout, days: days, car: car, drivers: res.drivers, runs: res.runs, updated: res.updated,
+    top: res.top.slice(0, n).map(topPublic_), cars: res.cars || [], byCar: (res.byCar || []).slice(0, 10), trackName: trackName_(track) };
 }
 
 function debug_(m) {
@@ -449,8 +486,15 @@ function event_(m) {
     try { updateFile_(file, bytes); } catch (err) { file = ''; }
   }
   if (!file) file = saveFile_('verseny_' + fileName_(id) + '.json.gz', bytes);
+  // 0.5.0: the championship and the podium in the sheet too (the results page / the championship need no file)
+  let podium = '';
+  try {
+    if (data.phase === 'done') podium = dcStandings_(data).filter(function (e) { return e.place && e.place <= 3; }).map(function (e) { return e.place + '. ' + e.name; }).join(' · ');
+  } catch (err) { podium = ''; }
   const values = [now_(), txt_(id, 40), txt_(m.name, 120), rev, txt_(m.phase, 20), txt_(trackKey_(m.track), 160), txt_(m.layout, 120),
-    txt_(m.director || c.driver, 80), txt_(steam_(m.steamId), 24), txt_(m.server, 120), c.version, txt_(file, 80), bytes.length, c.session];
+    txt_(m.director || c.driver, 80), txt_(steam_(m.steamId), 24), txt_(m.server, 120), c.version, txt_(file, 80), bytes.length, c.session,
+    txt_(data.season, 80), txt_(data.round, 60), txt_(podium, 300)];
+  if (data.season) { try { CacheService.getScriptCache().remove(seasonKey_(data.season)); } catch (err) { /* nem fontos */ } }
   if (row) sh.getRange(row, 1, 1, values.length).setValues([values]);
   else sh.appendRow(values);
   return { ok: true, id: id, rev: rev };
@@ -511,7 +555,7 @@ function dcHash_(v) {
 function dcEsc_(v) { return String(v === undefined || v === null ? '' : v).replace(/([\\*_~`|>#\[\]()])/g, '\\$1').slice(0, 64); }
 function dcPlain_(v) { return String(v === undefined || v === null ? '' : v).replace(/`/g, "'").slice(0, 40); }
 function dcNum_(v) { const n = Number(v); return isFinite(n) ? n.toFixed(2) : '–'; }
-function dcTrack_(t) { return String(t || '').replace(/__/g, ' / '); }
+function dcTrack_(t) { return trackName_(t); }
 function dcShortTime_(t) { return String(t || '').replace(/:\d\d$/, ''); }
 
 // Egy kérés a webhookra. method: post | patch | delete. png: kép (Blob) vagy null.
@@ -521,9 +565,11 @@ function dcSend_(hook, method, msgId, payload, png) {
   if (method !== 'delete') {
     const body = JSON.parse(JSON.stringify(payload));
     body.allowed_mentions = { parse: [] };
-    if (png) {
-      body.attachments = [{ id: 0, filename: png.getName() }];
-      opt.payload = { payload_json: JSON.stringify(body), 'files[0]': png };
+    const files = png ? (Array.isArray(png) ? png.filter(function (x) { return x; }) : [png]) : [];
+    if (files.length) {
+      body.attachments = files.map(function (f, i) { return { id: i, filename: f.getName() }; });
+      opt.payload = { payload_json: JSON.stringify(body) };
+      files.forEach(function (f, i) { opt.payload['files[' + i + ']'] = f; });
     } else {
       if (method === 'patch') body.attachments = [];
       opt.contentType = 'application/json';
@@ -551,7 +597,7 @@ function dcPublish_(hook, msgId, payload, png, where) {
 }
 
 // Dobogó-kép (Chart.js a QuickChart-on). top: [{ name, line }] az 1., 2., 3. helyezett. Hiba esetén null.
-function dcPodiumChart_(title, subtitle, top) {
+function dcPodiumChart_(title, subtitle, top, extra) {
   const idx = [1, 0, 2].filter(function (i) { return top[i]; });
   const J = function (v) { return JSON.stringify(v); };
   const names = idx.map(function (i) { return String(top[i].name).slice(0, 32); });
@@ -567,10 +613,15 @@ function dcPodiumChart_(title, subtitle, top) {
     " formatter: function (v, ctx) { return " + J(places) + "[ctx.dataIndex]; } }," +
     " name: { anchor: 'end', align: 'end', offset: 8, color: '#FFFFFF', textAlign: 'center', font: function (ctx) { return { size: " + J(fs) + "[ctx.dataIndex], weight: 'bold' }; }," +
     " formatter: function (v, ctx) { return [" + J(names) + "[ctx.dataIndex], " + J(lines) + "[ctx.dataIndex]]; } } } } }] }," +
-    " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: 0 } }, legend: { display: false }," +
+    " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: " + (extra && extra.length ? 50 + extra.length * 46 : 0) + " } }, legend: { display: false }," +
     " title: { display: true, text: " + J([String(title).slice(0, 70), String(subtitle).slice(0, 90)]) + ", fontColor: '#FFFFFF', fontSize: 26, padding: 24 }," +
     " scales: { xAxes: [{ display: false, barPercentage: 1.0, categoryPercentage: 0.94 }], yAxes: [{ display: false, ticks: { min: 0, max: 4.1 } }] }," +
-    " plugins: { datalabels: { clip: false } } } }";
+    " plugins: { datalabels: { clip: false } } }" +
+    // 0.5.0 (F22): the 4th–8th place under the podium (the Facebook picture)
+    (extra && extra.length ? ", plugins: [{ afterDraw: function (chart) { var c = chart.ctx; var L = " + J(extra.map(function (x) { return String(x).slice(0, 48); })) +
+      "; c.save(); c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; c.font = 'bold 30px sans-serif';" +
+      " for (var i = 0; i < L.length; i++) { c.fillText(L[i], chart.width / 2, chart.height - 30 - (L.length - 1 - i) * 46); } c.restore(); } }]" : '') +
+    " }";
 }
 function dcPodium_(title, subtitle, top) {
   if (String(dcProps_().getProperty('DISCORD_IMAGE') || '1') === '0' || !top || !top.length) return null;
@@ -597,10 +648,18 @@ function dcTopPayload_(track, layout, res) {
       (e.car ? ' · ' + dcEsc_(e.car) : '') + (all ? ' · ' + dcEsc_(dcTrack_(e.track)) + (e.layout ? ' / ' + dcEsc_(e.layout) : '') : '');
   });
   const title = all ? '🏆 TOP 5 – minden pálya' : '🏆 TOP 5 – ' + dcTrack_(track) + (layout ? ' · ' + layout : '');
+  // 0.5.0 (F34): the best run of every car (when more than one car drove here)
+  const fields = [];
+  const byCar = res.byCar || [];
+  if (byCar.length >= 2) {
+    fields.push({ name: 'Autónként a legjobb', value: byCar.slice(0, 8).map(function (e) {
+      return '**' + dcEsc_(e.car) + '**: ' + dcEsc_(e.name) + ' – ' + dcNum_(e.final); }).join('\n').slice(0, 1000) });
+  }
   return {
     embeds: [{
       title: title.slice(0, 250),
       description: (lines.join('\n') || 'Még nincs értékelhető futás.').slice(0, 4000),
+      fields: fields,
       color: 0xE8B923,
       footer: { text: 'Pilótánként a legjobb futás – a pilóta saját gépének eredménye, szerveren, nullás és bírói levonás nélkül · ' +
         res.drivers + ' pilóta, ' + res.runs + ' futás · CHT Drift Judge' },
@@ -618,8 +677,14 @@ function dcTopUpdate_(track, layout, force) {
   const st = dcState_(key) || {};
   const res = top_({ track: all ? '*' : track, layout: layout, days: 0, n: 5 });
   if (!res.ok) return 'hiba: ' + res.error;
-  const sig = dcHash_(res.top.map(function (e) { return [e.name, Math.round(e.final * 1000)]; }));
+  const sig = dcHash_([res.top.map(function (e) { return [e.name, Math.round(e.final * 1000)]; }),
+    (res.byCar || []).slice(0, 8).map(function (e) { return [e.car, e.name, Math.round(e.final * 1000)]; })]);
   if (!force && st.sig === sig && st.id) return 'nem változott';
+  // 0.5.0 (F21): a new track record gets a short message of its own (editing the TOP message notifies nobody)
+  const first = res.top[0];
+  if (first && st.first && !force && (st.first.name !== first.name || Number(first.final) > Number(st.first.final) + 1e-9)) {
+    dcRecord_(hook, all ? '' : dcTrack_(track) + (layout ? ' · ' + layout : ''), first, st.first);
+  }
   const payload = dcTopPayload_(track, layout, res);
   const top3 = res.top.slice(0, 3).map(function (e) { return { name: e.name, line: dcNum_(e.final) + ' pont' }; });
   const png = dcPodium_(payload.embeds[0].title.replace(/^🏆 /, ''), 'Minden idők legjobbjai · CHT Drift Judge', top3);
@@ -627,12 +692,23 @@ function dcTopUpdate_(track, layout, force) {
   const id = dcPublish_(hook, st.id, payload, png, 'TOP');
   if (!id) return 'hiba';
   const last = res.top[res.top.length - 1];
-  dcSetState_(key, { id: id, sig: sig, track: track, layout: layout, count: res.top.length, min: last ? last.final : 0, at: now_() });
+  const cars = {};
+  (res.byCar || []).slice(0, 20).forEach(function (e) { cars[e.car] = e.final; });
+  dcSetState_(key, { id: id, sig: sig, track: track, layout: layout, count: res.top.length, min: last ? last.final : 0, at: now_(),
+    first: first ? { name: first.name, final: first.final } : null, cars: cars });
   return st.id === id ? 'szerkesztve' : 'elküldve';
+}
+function dcRecord_(hook, where, e, prev) {
+  const text = '🔥 **Új pályacsúcs**' + (where ? ' – ' + dcEsc_(where) : '') + ': **' + dcEsc_(e.name) + '** ' + dcNum_(e.final) + ' pont' +
+    (e.car ? ' (' + dcEsc_(e.car) + ')' : '') + (prev ? '\nAz előző: ' + dcEsc_(prev.name) + ' – ' + dcNum_(prev.final) : '');
+  const r = dcSend_(hook, 'post', null, { content: text.slice(0, 1900) });
+  if (r.code !== 200) dcLog_('pályacsúcs', 'HTTP ' + r.code, r.data);
+  return r.code === 200;
 }
 // Egy futás után: csak ha bekerülhet a TOP 5-be (gyors előszűrés a tárolt 5. hely alapján).
 function dcAfterRun_(m) {
   if (!dcHook_('top')) return '';
+  try { dcWeeklyMaybe_(); } catch (err) { dcLog_('heti', String(err)); }
   const s = m.summary || {};
   if ((m.tag || 'futás') !== 'futás' || m.judgedBy || s.zero || !(Number(s.final) > 0)) return '';
   if (m.mode !== 'online' && m.mode !== 'app') return '';
@@ -640,7 +716,8 @@ function dcAfterRun_(m) {
   if (!track) return '';
   const layout = String(m.layout || '').trim().slice(0, 80);
   const st = dcState_(dcTopKey_(track, layout));
-  if (st && st.count >= 5 && Number(s.final) < Number(st.min)) return '';
+  const carBest = st && st.cars && m.car ? Number(st.cars[String(m.car).trim()]) : NaN;
+  if (st && st.count >= 5 && Number(s.final) < Number(st.min) && !(m.car && !(Number(s.final) <= carBest))) return '';
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(20000)) return 'foglalt';
   try { return dcTopUpdate_(track, layout, false); } finally { lock.releaseLock(); }
@@ -788,11 +865,24 @@ function dcEventUpdate_(ev, force) {
   const sig = dcHash_([r.payload.embeds[0].title, r.payload.embeds[0].description]);
   if (!force && st.sig === sig && st.id) return 'nem változott';
   let png = null;
+  const images = [];
+  const sub = dcTrack_(ev.track) + (ev.layout ? ' · ' + ev.layout : '') + ' · ' + String(ev.created || '').slice(0, 10);
   if (r.done && r.top3 && r.top3.length) {
-    png = dcPodium_(String(ev.name || 'CHT verseny') + ' – végeredmény', dcTrack_(ev.track) + (ev.layout ? ' · ' + ev.layout : '') + ' · ' + String(ev.created || '').slice(0, 10), r.top3);
-    if (png) r.payload.embeds[0].image = { url: 'attachment://' + png.getName() };
+    png = dcPodium_(String(ev.name || 'CHT verseny') + ' – végeredmény', sub, r.top3);
+    if (png) { r.payload.embeds[0].image = { url: 'attachment://' + png.getName() }; images.push(png); }
+    // 0.5.0 (F22): a square picture for Facebook (podium + 4–8., with the logo if LOGO_URL is set)
+    const fb = dcFacebook_(ev);
+    if (fb) images.push(fb);
   }
-  const id = dcPublish_(hook, st.id, r.payload, png, 'verseny');
+  // 0.5.0 (F23): the bracket as a picture (during the bracket as the message's picture, at the end attached)
+  if (ev.bracket && (ev.phase === 'bracket' || ev.phase === 'done')) {
+    const br = dcBracketImage_(ev);
+    if (br) {
+      if (!r.done) r.payload.embeds[0].image = { url: 'attachment://' + br.getName() };
+      images.push(br);
+    }
+  }
+  const id = dcPublish_(hook, st.id, r.payload, images.length ? images : null, 'verseny');
   if (!id) return 'hiba';
   dcSetState_(key, { id: id, sig: sig, at: now_() });
   return st.id === id ? 'szerkesztve' : 'elküldve';
@@ -803,7 +893,14 @@ function dcAfterEvent_(m) {
   try { ev = JSON.parse(String(m.eventText || '')); } catch (err) { return ''; }
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(20000)) return 'foglalt';
-  try { return dcEventUpdate_(ev, false); } finally { lock.releaseLock(); }
+  try {
+    let ann = '';
+    try { ann = dcAnnounce_(ev); } catch (err) { dcLog_('bejelentés', String(err)); }
+    const r = dcEventUpdate_(ev, false);
+    // 0.5.0 (F06): after a finished round of a championship: the standings
+    if (ev.phase === 'done' && ev.season && ev.discord !== false) { try { dcSeasonUpdate_(ev.season); } catch (err) { dcLog_('bajnokság', String(err)); } }
+    return ann ? r + ' · ' + ann : r;
+  } finally { lock.releaseLock(); }
 }
 
 // Kezelés (olvasó kulccsal): ?key=…&action=discord&do=status | set&kind=top|event&url=… | test&kind=… |
@@ -846,6 +943,28 @@ function discordAdmin_(p) {
     lock.waitLock(20000);
     try { return { ok: true, result: dcEventUpdate_(ev, true) }; } finally { lock.releaseLock(); }
   }
+  if (what === 'weekly') {
+    const lock = LockService.getDocumentLock();
+    lock.waitLock(20000);
+    try { return { ok: true, result: p.force ? dcWeekly_(p.from ? String(p.from) : null) : dcWeeklyMaybe_() }; } finally { lock.releaseLock(); }
+  }
+  if (what === 'season') {
+    const lock = LockService.getDocumentLock();
+    lock.waitLock(20000);
+    try { return { ok: true, result: dcSeasonUpdate_(String(p.name || ''), true) }; } finally { lock.releaseLock(); }
+  }
+  if (what === 'announce') {
+    const ev = eventLoad_(p.id);
+    if (!ev) return { ok: false, error: 'nincs ilyen verseny' };
+    ev.announceSeq = 1e9;
+    return { ok: true, result: dcAnnounce_(ev) };
+  }
+  if (what === 'logo') {
+    const u = String(p.url || '').trim();
+    if (u && !/^https:\/\/[^\s]+$/.test(u)) return { ok: false, error: 'url' };
+    if (u) dcProps_().setProperty('LOGO_URL', u); else dcProps_().deleteProperty('LOGO_URL');
+    return { ok: true, logo: u };
+  }
   if (what === 'preview') {
     if (p.kind === 'event') {
       const ev = eventLoad_(p.id);
@@ -856,6 +975,491 @@ function discordAdmin_(p) {
     return { ok: true, payload: dcTopPayload_(track, String(p.layout || ''), res), chart: dcPodiumChart_('TOP 5', 'előnézet', res.top.slice(0, 3).map(function (e) { return { name: e.name, line: dcNum_(e.final) + ' pont' }; })) };
   }
   return { ok: false, error: 'do' };
+}
+
+// 0.5.0 ---------------------------------------------------------------------------------------------------
+// Pálya szép neve (F25): a futás a játék pálya-nevét is hozza (ac.getTrackName) – azonosító → név a Script
+// Properties-ben (TRACK_NAMES), a Discord-üzenetek, a TOP és az eredmény-weboldal ezt írja ki.
+function trackNorm_(t) { return String(t || '').replace(/__/g, '/').trim(); }
+function trackNames_() { try { return JSON.parse(dcProps_().getProperty('TRACK_NAMES') || '{}') || {}; } catch (err) { return {}; } }
+function trackNameSet_(track, name) {
+  track = trackNorm_(track);
+  name = String(name || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 80);
+  if (!track || !name) return;
+  const m = trackNames_();
+  if (m[track] === name) return;
+  m[track] = name;
+  const keys = Object.keys(m);
+  if (keys.length > 150) delete m[keys[0]];
+  dcProps_().setProperty('TRACK_NAMES', JSON.stringify(m));
+}
+function trackName_(t) {
+  const n = trackNorm_(t);
+  const m = trackNames_();
+  return m[n] || String(t || '').replace(/__/g, ' / ');
+}
+
+// Facebook-kép (F22): négyzetes (1080×1080) eredménykép – dobogó, alatta a 4–8. hely, a verseny neve; ha a
+// Script Properties-ben van LOGO_URL (https kép), a logó a bal felső sarokba kerül (QuickChart watermark).
+function dcFacebookBody_(ev) {
+  const st = dcStandings_(ev);
+  const top3 = st.filter(function (e) { return e.place && e.place <= 3; }).map(function (e) { return { name: e.name, line: e.stage }; });
+  if (!top3.length) return null;
+  const rest = st.filter(function (e) { return e.place && e.place >= 4 && e.place <= 8; }).map(function (e) { return e.place + '. ' + e.name; });
+  const title = String(ev.name || 'CHT verseny') + ' – végeredmény';
+  const sub = dcTrack_(ev.track) + (ev.layout ? ' · ' + ev.layout : '') + ' · ' + String(ev.created || '').slice(0, 10);
+  return { version: '2', backgroundColor: '#2B2D31', width: 1080, height: 1080, devicePixelRatio: 2, format: 'png',
+    chart: dcPodiumChart_(title, sub, top3, rest) };
+}
+function dcFacebook_(ev) {
+  if (String(dcProps_().getProperty('DISCORD_IMAGE') || '1') === '0') return null;
+  const body = dcFacebookBody_(ev);
+  if (!body) return null;
+  try {
+    const logo = String(dcProps_().getProperty('LOGO_URL') || '').trim();
+    if (logo) {
+      const c = UrlFetchApp.fetch(QC_CREATE, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(body) });
+      const d = c.getResponseCode() === 200 ? JSON.parse(c.getContentText() || '{}') : null;
+      if (d && d.url) {
+        const w = UrlFetchApp.fetch(QC_WATERMARK, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+          payload: JSON.stringify({ mainImageUrl: d.url, markImageUrl: logo, markRatio: 0.2, position: 'topLeft', margin: 30 }) });
+        if (w.getResponseCode() === 200 && String(w.getBlob().getContentType()).indexOf('image/png') === 0) return w.getBlob().setName('facebook.png');
+        dcLog_('Facebook-kép', 'logó: HTTP ' + w.getResponseCode(), {});
+      }
+    }
+    const res = UrlFetchApp.fetch(DC_IMAGE_URL, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(body) });
+    if (res.getResponseCode() !== 200) { dcLog_('Facebook-kép', 'QuickChart HTTP ' + res.getResponseCode(), {}); return null; }
+    const b = res.getBlob();
+    if (String(b.getContentType()).indexOf('image/png') !== 0) return null;
+    return b.setName('facebook.png');
+  } catch (err) { dcLog_('Facebook-kép', String(err)); return null; }
+}
+// A játék „Facebook-kép” gombja: egy megnyitható kép-cím (a logóval, ha van).
+function fbImageUrl_(id) {
+  const ev = eventLoad_(id);
+  if (!ev) return { ok: false, error: 'nincs ilyen verseny' };
+  const body = dcFacebookBody_(ev);
+  if (!body) return { ok: false, error: 'még nincs végeredmény' };
+  const c = UrlFetchApp.fetch(QC_CREATE, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(body) });
+  const d = c.getResponseCode() === 200 ? JSON.parse(c.getContentText() || '{}') : null;
+  if (!d || !d.url) return { ok: false, error: 'QuickChart HTTP ' + c.getResponseCode() };
+  const logo = String(dcProps_().getProperty('LOGO_URL') || '').trim();
+  const url = logo ? QC_WATERMARK + '?mainImageUrl=' + encodeURIComponent(d.url) + '&markImageUrl=' + encodeURIComponent(logo) +
+    '&markRatio=0.2&position=topLeft&margin=30' : d.url;
+  return { ok: true, url: url };
+}
+
+// Ágrajz-kép (F23): Graphviz (QuickChart) – körönként egy oszlop, a továbbjutó zölden, a győztes a végén.
+function htmlEsc_(v) { return String(v === undefined || v === null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function dcBracketDot_(ev) {
+  const rounds = (ev.bracket && ev.bracket.rounds) || [];
+  if (!rounds.length) return '';
+  const nid = function (r, i) { return 'b' + r + '_' + i; };
+  const lines = ['digraph G {', 'rankdir=LR; bgcolor="#2B2D31"; nodesep=0.25; ranksep=0.6; pad=0.3;',
+    'node [shape=plaintext, fontname="Helvetica", fontsize=13, fontcolor="#FFFFFF"]; edge [color="#6D6F78", arrowhead=none];'];
+  rounds.forEach(function (round, r) {
+    const ids = [];
+    lines.push('t' + r + ' [label=<<B>' + htmlEsc_(round.name || ('Top ' + (round.battles || []).length * 2)) + '</B>>, fontcolor="#B5BAC1"];');
+    (round.battles || []).forEach(function (b, i) {
+      const row = function (side) {
+        const n = b[side];
+        const seed = side === 'a' ? b.seedA : b.seedB;
+        const won = b.winner === side;
+        const txt = n ? (seed ? '(' + seed + ') ' : '') + n : (b.bye ? '– (bye)' : '…');
+        const col = n ? (b.winner ? (won ? '#57F287' : '#80848E') : '#FFFFFF') : '#80848E';
+        return '<TR><TD ALIGN="LEFT" WIDTH="190"><FONT COLOR="' + col + '">' + (won ? '<B>' + htmlEsc_(txt) + '</B>' : htmlEsc_(txt)) + '</FONT></TD></TR>';
+      };
+      lines.push(nid(r, i) + ' [label=<<TABLE BORDER="1" COLOR="' + (b.winner ? '#3BA55C' : '#4F545C') + '" CELLBORDER="0" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#1E1F22">' +
+        row('a') + row('b') + (b.omt ? '<TR><TD ALIGN="RIGHT"><FONT COLOR="#FEE75C" POINT-SIZE="10">OMT</FONT></TD></TR>' : '') + '</TABLE>>];');
+      ids.push(nid(r, i));
+      if (r + 1 < rounds.length) lines.push(nid(r, i) + ' -> ' + nid(r + 1, Math.floor(i / 2)) + ';');
+    });
+    lines.push('{ rank=same; t' + r + '; ' + ids.join('; ') + '; }');
+    if (ids.length) lines.push('t' + r + ' -> ' + ids[0] + ' [style=invis];');
+  });
+  const last = rounds[rounds.length - 1].battles[0];
+  const champ = last && last.winner ? (last.winner === 'a' ? last.a : last.b) : null;
+  lines.push('champ [label=<<TABLE BORDER="1" COLOR="' + (champ ? '#E8B923' : '#4F545C') + '" CELLBORDER="0" CELLPADDING="8" BGCOLOR="#1E1F22"><TR><TD><FONT COLOR="#B5BAC1" POINT-SIZE="10">GYŐZTES</FONT></TD></TR><TR><TD><FONT COLOR="' + (champ ? '#E8B923' : '#80848E') + '" POINT-SIZE="16"><B>' + htmlEsc_(champ || '?') + '</B></FONT></TD></TR></TABLE>>];');
+  lines.push(nid(rounds.length - 1, 0) + ' -> champ;');
+  lines.push('}');
+  return lines.join('\n');
+}
+function dcBracketImage_(ev) {
+  if (String(dcProps_().getProperty('DISCORD_IMAGE') || '1') === '0') return null;
+  const dot = dcBracketDot_(ev);
+  if (!dot) return null;
+  try {
+    const res = UrlFetchApp.fetch(QC_GRAPHVIZ, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ graph: dot, layout: 'dot', format: 'png' }) });
+    if (res.getResponseCode() !== 200) { dcLog_('ágrajz', 'QuickChart HTTP ' + res.getResponseCode(), {}); return null; }
+    const b = res.getBlob();
+    if (String(b.getContentType()).indexOf('image/png') !== 0) return null;
+    return b.setName('agrajz.png');
+  } catch (err) { dcLog_('ágrajz', String(err)); return null; }
+}
+
+// Verseny-bejelentő (F24): a versenyigazgató gombjára (ev.announceSeq nő) egy üzenet a verseny-csatornára.
+function dcAnnounce_(ev) {
+  const hook = dcHook_('event');
+  if (!hook || !ev || !ev.id || ev.discord === false) return '';
+  const seq = Number(ev.announceSeq || 0);
+  if (!(seq > 0)) return '';
+  const key = 'dc_ann_' + String(ev.id).replace(/[^\w-]/g, '').slice(0, 40);
+  const st = dcState_(key) || {};
+  if (st.seq !== undefined && Number(st.seq) >= seq) return '';
+  const lines = ['**Pálya:** ' + dcEsc_(dcTrack_(ev.track)) + (ev.layout ? ' · ' + dcEsc_(ev.layout) : '')];
+  if (ev.start) lines.push('**Kezdés:** ' + dcEsc_(String(ev.start).slice(0, 60)));
+  if (ev.season) lines.push('**Bajnokság:** ' + dcEsc_(ev.season) + (ev.round ? ' · ' + dcEsc_(ev.round) : ''));
+  lines.push('**Versenyigazgató:** ' + dcEsc_(ev.director && ev.director.name || '?'));
+  lines.push('');
+  lines.push('Kvalifikáció: 2 futás, a jobb számít · utána Top ' + (ev.bracket && ev.bracket.size ? ev.bracket.size : '32 / 16 / 8') + ' tandem tábla.');
+  if (ev.note) lines.push(dcEsc_(String(ev.note).slice(0, 300)));
+  const r = dcSend_(hook, 'post', null, { embeds: [{ title: ('📣 ' + String(ev.name || 'CHT verseny')).slice(0, 250), description: lines.join('\n').slice(0, 3000),
+    color: 0xFEE75C, footer: { text: 'CHT Drift Judge · az állás ebben a csatornában frissül' }, timestamp: new Date().toISOString() }] });
+  if (r.code !== 200) { dcLog_('bejelentés', 'HTTP ' + r.code, r.data); return 'bejelentés: hiba'; }
+  dcSetState_(key, { seq: seq === 1e9 ? (Number(st.seq) || 0) + 1 : seq, at: now_() });
+  return 'bejelentve';
+}
+
+// Heti összefoglaló (F26): hétfőn reggel 8 után az első futáskor (időzítő nélkül: nem kell új engedély),
+// a TOP csatornára – az előző hét legjobb futásai, hány futás / pilóta, ki javított a legtöbbet.
+function dayStr_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+function mondayOf_(d) {
+  const wd = Number(Utilities.formatDate(d, TZ, 'u')) || 1;   // 1 = hétfő … 7 = vasárnap
+  return dayStr_(new Date(d.getTime() - (wd - 1) * 86400000));
+}
+function dcWeeklyMaybe_() {
+  if (!dcHook_('top')) return 'nincs webhook';
+  const now = new Date();
+  const thisMonday = mondayOf_(now);
+  const done = String(dcProps_().getProperty('dc_week') || '');
+  if (done === thisMonday) return 'már elment';
+  if (!done) { dcProps_().setProperty('dc_week', thisMonday); return 'első hét: megjegyezve'; }
+  const wd = Number(Utilities.formatDate(now, TZ, 'u')) || 1, hh = Number(Utilities.formatDate(now, TZ, 'HH')) || 0;
+  if (wd === 1 && hh < 8) return 'hétfő 8 előtt';
+  dcProps_().setProperty('dc_week', thisMonday);
+  return dcWeekly_(dayStr_(new Date(new Date(thisMonday + 'T12:00:00').getTime() - 7 * 86400000)));
+}
+// from: a hét hétfője (yyyy-MM-dd); null = az előző hét
+function dcWeekly_(from) {
+  const hook = dcHook_('top');
+  if (!hook) return 'nincs webhook';
+  const start = from || dayStr_(new Date(new Date(mondayOf_(new Date()) + 'T12:00:00').getTime() - 7 * 86400000));
+  const end = dayStr_(new Date(new Date(start + 'T12:00:00').getTime() + 7 * 86400000));
+  const sh = sheet_('Futások');
+  const last = sh.getLastRow();
+  const a = last >= 2 ? sh.getRange(2, 1, last - 1, 14).getValues() : [];
+  const b = last >= 2 ? sh.getRange(2, 26, last - 1, 2).getValues() : [];
+  const week = [], before = {}, drivers = {};
+  let runs = 0;
+  for (let i = 0; i < a.length; i++) {
+    const r = a[i];
+    if (clean_(r[2]) !== 'futás' || clean_(b[i][1]) !== '') continue;
+    const mode = clean_(r[8]);
+    if (mode !== 'online' && mode !== 'app') continue;
+    const at = r[0] instanceof Date ? r[0] : new Date(r[0]);
+    const day = dayStr_(at);
+    const name = clean_(r[3]).trim();
+    if (!name) continue;
+    const fin = Number(r[9]);
+    const ok = clean_(r[13]) !== 'igen' && fin > 0;
+    const k = name + '|' + clean_(r[5]) + '|' + clean_(r[6]).trim();
+    if (day < start) { if (ok && (!(k in before) || fin > before[k])) before[k] = fin; continue; }
+    if (day >= end) continue;
+    runs++;
+    drivers[name] = true;
+    if (ok) week.push({ name: name, final: fin, track: clean_(r[5]), layout: clean_(r[6]).trim(), car: clean_(r[4]), k: k });
+  }
+  if (!runs) return 'üres hét';
+  week.sort(function (x, y) { return y.final - x.final; });
+  const best = {};
+  week.forEach(function (e) { if (!(e.k in best) || e.final > best[e.k].final) best[e.k] = e; });
+  let improved = null;
+  Object.keys(best).forEach(function (k) {
+    if (!(k in before)) return;
+    const gain = best[k].final - before[k];
+    if (gain > 0 && (!improved || gain > improved.gain)) improved = { e: best[k], gain: gain, from: before[k] };
+  });
+  const medal = ['🥇', '🥈', '🥉'];
+  const seen = {};
+  const top = [];
+  week.forEach(function (e) { if (top.length < 3 && !seen[e.name]) { seen[e.name] = true; top.push(e); } });
+  const lines = ['**' + runs + '** futás · **' + Object.keys(drivers).length + '** pilóta', ''];
+  top.forEach(function (e, i) {
+    lines.push(medal[i] + ' **' + dcEsc_(e.name) + '** – ' + dcNum_(e.final) + ' pont · ' + dcEsc_(dcTrack_(e.track)) + (e.layout ? ' / ' + dcEsc_(e.layout) : '') + (e.car ? ' · ' + dcEsc_(e.car) : ''));
+  });
+  if (improved) {
+    lines.push('');
+    lines.push('📈 **A hét javulása:** ' + dcEsc_(improved.e.name) + ' +' + dcNum_(improved.gain) + ' pont (' + dcNum_(improved.from) + ' → ' + dcNum_(improved.e.final) + ', ' +
+      dcEsc_(dcTrack_(improved.e.track)) + ')');
+  }
+  const r = dcSend_(hook, 'post', null, { embeds: [{ title: ('📅 Heti összefoglaló – ' + start + ' – ' + dayStr_(new Date(new Date(end + 'T12:00:00').getTime() - 86400000))).slice(0, 250),
+    description: lines.join('\n').slice(0, 4000), color: 0x5865F2, footer: { text: 'CHT Drift Judge · a pilóták saját gépének eredményei, nullás nélkül' },
+    timestamp: new Date().toISOString() }] });
+  if (r.code !== 200) { dcLog_('heti', 'HTTP ' + r.code, r.data); return 'hiba'; }
+  return 'elküldve (' + start + ')';
+}
+
+// Bajnokság (F06): az azonos nevű, befejezett versenyek pontjai (helyezés + kvali-bónusz) összeadva.
+function seasonKey_(name) { return 'season_' + dcHash_(String(name || '')); }
+function seasonPoints_(st, quali) {
+  const pts = {}, place = {};
+  st.forEach(function (e) {
+    if (e.out || !e.place) return;
+    pts[e.name] = e.stage === 'Kvalifikáció' ? SEASON_QUALI_ONLY : (SEASON_POINTS[e.place - 1] || SEASON_QUALI_ONLY);
+    place[e.name] = e.place;
+  });
+  (quali || []).forEach(function (q) {
+    if (q.status === 'ok' && q.place && SEASON_QUALI_BONUS[q.place - 1] && pts[q.name] !== undefined) pts[q.name] += SEASON_QUALI_BONUS[q.place - 1];
+  });
+  return { pts: pts, place: place };
+}
+function season_(name) {
+  name = String(name || '').trim().slice(0, 80);
+  if (!name) return { ok: false, error: 'name' };
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get(seasonKey_(name));
+  if (hit) { try { return JSON.parse(hit); } catch (err) { /* újraszámolja */ } }
+  const sh = sheet_('Versenyek');
+  const last = sh.getLastRow();
+  const H = SHEETS['Versenyek'];
+  const rows = last >= 2 ? sh.getRange(2, 1, last - 1, H.length).getValues() : [];
+  const sum = {}, rounds = [];
+  rows.forEach(function (r) {
+    if (clean_(r[H.indexOf('Bajnokság')]).trim() !== name || clean_(r[4]) !== 'done') return;
+    const id = clean_(r[1]);
+    let ev = null;
+    try { ev = eventLoad_(id); } catch (err) { ev = null; }
+    if (!ev) return;
+    rounds.push(String(ev.round || ev.name || id));
+    const sp = seasonPoints_(dcStandings_(ev), (ev.quali && ev.quali.table) || []);
+    Object.keys(sp.pts).forEach(function (n) {
+      const s = sum[n] || (sum[n] = { name: n, points: 0, rounds: 0, wins: 0, bestPlace: 999 });
+      s.points += sp.pts[n];
+      s.rounds++;
+      if (sp.place[n] === 1) s.wins++;
+      if (sp.place[n] && sp.place[n] < s.bestPlace) s.bestPlace = sp.place[n];
+    });
+  });
+  const list = Object.keys(sum).map(function (k) { return sum[k]; });
+  list.sort(function (x, y) { return y.points - x.points || y.wins - x.wins || x.bestPlace - y.bestPlace || (x.name < y.name ? -1 : 1); });
+  list.forEach(function (e, i) { e.place = i + 1; if (e.bestPlace === 999) e.bestPlace = null; });
+  const res = { ok: true, name: name, rounds: rounds, rows: list.slice(0, 64), updated: now_() };
+  try { cache.put(seasonKey_(name), JSON.stringify(res), 600); } catch (err) { /* nem baj */ }
+  return res;
+}
+function dcSeasonUpdate_(name, force) {
+  const hook = dcHook_('event');
+  if (!hook || !name) return 'nincs webhook';
+  try { CacheService.getScriptCache().remove(seasonKey_(name)); } catch (err) { /* nem baj */ }
+  const s = season_(name);
+  if (!s.ok || !s.rows.length) return 'nincs még befejezett forduló';
+  const key = 'dc_season_' + dcHash_(name);
+  const st = dcState_(key) || {};
+  const body = ['```'];
+  s.rows.slice(0, 32).forEach(function (e) {
+    body.push((e.place + '.     ').slice(0, 5) + (dcPlain_(e.name) + '                         ').slice(0, 24) + ' ' + (String(e.points) + ' pont     ').slice(0, 10) +
+      (e.wins ? ' ' + e.wins + ' győzelem' : ''));
+  });
+  body.push('```');
+  const payload = { embeds: [{ title: ('🏆 ' + name + ' – állás').slice(0, 250),
+    description: (s.rounds.length + ' forduló: ' + s.rounds.map(dcEsc_).join(', ') + '\n' + body.join('\n')).slice(0, 4000),
+    color: 0xE8B923, footer: { text: 'Pontok: 1. 100 · 2. 88 · 3. 81 · 4. 75 · 5–8. 69–66 · 9–16. 50–43 · 17–32. 32–17 · csak kvali 10 · kvali 1–3. +3/+2/+1' },
+    timestamp: new Date().toISOString() }] };
+  const sig = dcHash_(payload.embeds[0].description);
+  if (!force && st.sig === sig && st.id) return 'nem változott';
+  const id = dcPublish_(hook, st.id, payload, null, 'bajnokság');
+  if (!id) return 'hiba';
+  dcSetState_(key, { id: id, sig: sig, at: now_() });
+  return st.id === id ? 'szerkesztve' : 'elküldve';
+}
+
+// A pálya TOP 1 futásának nyomvonala (F32, a játék „Összevetés grafikonon” része): 1 méterenként [x, y, z, szög, km/h].
+function bestTrace_(p) {
+  const track = runTrack_(p.track);
+  if (!track) return { ok: false, error: 'track' };
+  const layout = String(p.layout || '').trim().slice(0, 80);
+  const cache = CacheService.getScriptCache();
+  const key = 'bt_' + dcHash_([track, layout]);
+  const hit = cache.get(key);
+  if (hit) { try { return JSON.parse(hit); } catch (err) { /* újra */ } }
+  const res = topCompute_(track, layout, 0, '');
+  const e = res.top[0];
+  if (!e) return { ok: false, error: 'még nincs futás ezen a pályán' };
+  if (!e.file) return { ok: false, error: 'a legjobb futásnak nincs felvétele' };
+  const f = loadFile_(e.file);
+  const r = (f && f.record && f.record.result) || (f && f.result) || null;
+  const trace = r && r.trace;
+  if (!trace || !trace.length) return { ok: false, error: 'a felvételben nincs nyomvonal' };
+  const pts = [];
+  let lx = null, lz = null, acc = 1e9;
+  trace.forEach(function (t) {
+    const x = Number(t[0]), z = Number(t[1]);
+    if (!isFinite(x) || !isFinite(z)) return;
+    if (lx !== null) acc += Math.sqrt((x - lx) * (x - lx) + (z - lz) * (z - lz));
+    lx = x; lz = z;
+    if (acc >= 1) { acc = 0; pts.push([x, Number(t[6]) || 0, z, Number(t[2]) || 0, Number(t[3]) || 0]); }
+  });
+  const out = { ok: true, name: e.name, final: e.final, time: e.time, car: e.car, pts: pts.slice(0, 3000) };
+  try { cache.put(key, JSON.stringify(out), 600); } catch (err) { /* túl nagy: nem baj */ }
+  return out;
+}
+
+// Eredmény-weboldal (F28): ?page=home | pilot&name=… | event&id=… | season&name=… (nyilvános, csak olvas).
+function webUrl_() { try { return ScriptApp.getService().getUrl() || ''; } catch (err) { return ''; } }
+function webLink_(params, text) {
+  const q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  return '<a target="_top" href="' + htmlEsc_(webUrl_() + '?' + q) + '">' + htmlEsc_(text) + '</a>';
+}
+const WEB_CSS = 'body{font-family:Segoe UI,Helvetica,Arial,sans-serif;background:#1e1f22;color:#e3e5e8;margin:0;padding:18px;line-height:1.4}' +
+  'h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 8px;color:#f0b232}h3{font-size:15px;margin:16px 0 6px}' +
+  'a{color:#00a8fc;text-decoration:none}a:hover{text-decoration:underline}.dim{color:#949ba4;font-size:13px}' +
+  'table{border-collapse:collapse;margin:4px 0 10px;min-width:320px}td,th{padding:4px 10px;border-bottom:1px solid #2e3035;text-align:left;font-size:14px}' +
+  'th{color:#949ba4;font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}.card{background:#2b2d31;border-radius:8px;padding:10px 14px;margin:8px 0;display:inline-block;vertical-align:top;margin-right:12px}' +
+  '.g{color:#57f287}.o{color:#f0b232}';
+function page_(p) {
+  const kind = String(p.page || 'home');
+  let body = '';
+  if (kind === 'pilot') body = webPilot_(String(p.name || ''));
+  else if (kind === 'event') body = webEvent_(String(p.id || ''));
+  else if (kind === 'season') body = webSeason_(String(p.name || ''));
+  else body = webHome_();
+  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + WEB_CSS + '</style></head><body>' +
+    '<div class="dim">' + webLink_({ page: 'home' }, 'CHT Drift – eredmények') + ' · ' + htmlEsc_(now_()) + '</div>' + body +
+    '<p class="dim">CHT Drift Judge · a pilóták saját gépének eredményei, nullás és bírói levonás nélkül</p></body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle('CHT Drift – eredmények').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+function webTopTable_(list, showTrack) {
+  if (!list.length) return '<p class="dim">Még nincs értékelhető futás.</p>';
+  let h = '<table><tr><th>#</th><th>Pilóta</th><th>Pont</th><th>Line</th><th>Angle</th><th>Stílus</th><th>Autó</th>' + (showTrack ? '<th>Pálya</th>' : '') + '<th>Idő</th></tr>';
+  list.forEach(function (e, i) {
+    h += '<tr><td>' + (i + 1) + '.</td><td>' + webLink_({ page: 'pilot', name: e.name }, e.name) + '</td><td class="n g"><b>' + dcNum_(e.final) + '</b></td><td class="n">' + dcNum_(e.line) +
+      '</td><td class="n">' + dcNum_(e.angle) + '</td><td class="n">' + dcNum_(e.style) + '</td><td>' + htmlEsc_(e.car || '') + '</td>' +
+      (showTrack ? '<td>' + htmlEsc_(dcTrack_(e.track) + (e.layout ? ' / ' + e.layout : '')) + '</td>' : '') + '<td class="dim">' + htmlEsc_(dcShortTime_(e.time)) + '</td></tr>';
+  });
+  return h + '</table>';
+}
+// the tracks / layouts with runs, newest activity first
+function webTracks_() {
+  const sh = sheet_('Futások');
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const a = sh.getRange(2, 1, last - 1, 7).getValues();
+  const seen = {};
+  for (let i = a.length - 1; i >= 0; i--) {
+    if (clean_(a[i][2]) !== 'futás') continue;
+    const k = clean_(a[i][5]) + '|' + clean_(a[i][6]).trim();
+    if (!seen[k]) seen[k] = { track: clean_(a[i][5]), layout: clean_(a[i][6]).trim(), at: a[i][0] };
+  }
+  return Object.keys(seen).map(function (k) { return seen[k]; }).slice(0, 12);
+}
+function webEvents_() {
+  const sh = sheet_('Versenyek');
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  const H = SHEETS['Versenyek'];
+  return sh.getRange(2, 1, last - 1, H.length).getValues().map(function (r) {
+    return { id: clean_(r[1]), name: clean_(r[2]), phase: clean_(r[4]), track: clean_(r[5]), layout: clean_(r[6]),
+      updated: r[0] instanceof Date ? Utilities.formatDate(r[0], TZ, 'yyyy-MM-dd') : clean_(r[0]).slice(0, 10),
+      season: clean_(r[H.indexOf('Bajnokság')]), round: clean_(r[H.indexOf('Forduló')]), podium: clean_(r[H.indexOf('Dobogó')]) };
+  }).reverse();
+}
+function webHome_() {
+  let h = '<h1>CHT Drift – eredmények</h1>';
+  const events = webEvents_();
+  const seasons = {};
+  events.forEach(function (e) { if (e.season) seasons[e.season] = true; });
+  if (Object.keys(seasons).length) {
+    h += '<h2>Bajnokságok</h2><p>' + Object.keys(seasons).map(function (n) { return webLink_({ page: 'season', name: n }, n); }).join(' · ') + '</p>';
+  }
+  h += '<h2>Versenyek</h2>';
+  if (!events.length) h += '<p class="dim">Még nincs verseny.</p>';
+  else {
+    h += '<table><tr><th>Dátum</th><th>Verseny</th><th>Pálya</th><th>Dobogó</th></tr>';
+    events.slice(0, 20).forEach(function (e) {
+      h += '<tr><td class="dim">' + htmlEsc_(e.updated) + '</td><td>' + webLink_({ page: 'event', id: e.id }, e.name) + (e.season ? '<div class="dim">' + htmlEsc_(e.season + (e.round ? ' · ' + e.round : '')) + '</div>' : '') +
+        '</td><td>' + htmlEsc_(dcTrack_(e.track) + (e.layout ? ' / ' + e.layout : '')) + '</td><td>' + (e.phase === 'done' ? htmlEsc_(e.podium || '–') : '<span class="o">folyamatban</span>') + '</td></tr>';
+    });
+    h += '</table>';
+  }
+  h += '<h2>Pályacsúcsok (TOP 5)</h2>';
+  webTracks_().forEach(function (t) {
+    const res = top_({ track: t.track, layout: t.layout, days: 0, n: 5 });
+    h += '<div class="card"><h3>' + htmlEsc_(dcTrack_(t.track)) + (t.layout ? ' <span class="dim">· ' + htmlEsc_(t.layout) + '</span>' : '') + '</h3>' + webTopTable_(res.ok ? res.top : [], false) + '</div>';
+  });
+  return h;
+}
+function webPilot_(name) {
+  name = String(name || '').trim().slice(0, 80);
+  if (!name) return '<p>Nincs megadva pilóta.</p>';
+  let h = '<h1>' + htmlEsc_(name) + '</h1>';
+  const sh = sheet_('Futások');
+  const last = sh.getLastRow();
+  const a = last >= 2 ? sh.getRange(2, 1, last - 1, 14).getValues() : [];
+  const b = last >= 2 ? sh.getRange(2, 27, last - 1, 1).getValues() : [];
+  const best = {};
+  let runs = 0, zeros = 0;
+  for (let i = 0; i < a.length; i++) {
+    const r = a[i];
+    if (clean_(r[2]) !== 'futás' || clean_(b[i][0]) !== '' || clean_(r[3]).trim() !== name) continue;
+    runs++;
+    const fin = Number(r[9]);
+    if (clean_(r[13]) === 'igen' || !(fin > 0)) { zeros++; continue; }
+    const k = clean_(r[5]) + '|' + clean_(r[6]).trim();
+    if (!best[k] || fin > best[k].final) best[k] = { name: name, final: fin, line: Number(r[10]) || 0, angle: Number(r[11]) || 0, style: Number(r[12]) || 0,
+      car: clean_(r[4]), track: clean_(r[5]), layout: clean_(r[6]).trim(), time: clean_(r[1]) || clean_(r[0]) };
+  }
+  h += '<p class="dim">' + runs + ' futás · ' + zeros + ' nullás</p><h2>Legjobb futások pályánként</h2>';
+  h += webTopTable_(Object.keys(best).map(function (k) { return best[k]; }).sort(function (x, y) { return y.final - x.final; }), true);
+  const evs = webEvents_().filter(function (e) { return e.podium && e.podium.indexOf(name) >= 0; });
+  if (evs.length) {
+    h += '<h2>Dobogós helyezések</h2><ul>';
+    evs.forEach(function (e) { h += '<li>' + webLink_({ page: 'event', id: e.id }, e.name) + ' <span class="dim">' + htmlEsc_(e.updated + ' · ' + e.podium) + '</span></li>'; });
+    h += '</ul>';
+  }
+  return h;
+}
+function webEvent_(id) {
+  const ev = eventLoad_(id);
+  if (!ev) return '<p>Nincs ilyen verseny.</p>';
+  let h = '<h1>' + htmlEsc_(ev.name || 'CHT verseny') + '</h1><p class="dim">' + htmlEsc_(dcTrack_(ev.track) + (ev.layout ? ' · ' + ev.layout : '') + ' · ' + String(ev.created || '').slice(0, 10)) +
+    (ev.season ? ' · ' + webLink_({ page: 'season', name: ev.season }, ev.season + (ev.round ? ' · ' + ev.round : '')) : '') + '</p>';
+  const st = dcStandings_(ev);
+  h += '<h2>' + (ev.phase === 'done' ? 'Végeredmény' : 'Állás') + '</h2><table><tr><th>Hely</th><th>Pilóta</th><th>Meddig jutott</th><th>Kvali</th></tr>';
+  st.forEach(function (e) {
+    h += '<tr><td>' + htmlEsc_(e.out ? '–' : (e.place ? e.place + '.' : (e.range || '') + '.')) + '</td><td>' + webLink_({ page: 'pilot', name: e.name }, e.name) + '</td><td>' +
+      htmlEsc_(e.out ? (e.why || 'kiesett') : e.stage) + '</td><td class="dim">' + (e.quali ? e.quali + '.' : '') + '</td></tr>';
+  });
+  h += '</table>';
+  const quali = (ev.quali && ev.quali.table) || [];
+  if (quali.length) {
+    h += '<h2>Kvalifikáció</h2><table><tr><th>#</th><th>Pilóta</th><th>Legjobb</th><th>2.</th></tr>';
+    quali.forEach(function (q) {
+      const v = function (r) { return r ? (r.zero ? 'nullás' : dcNum_(r.final)) : '–'; };
+      h += '<tr><td>' + (q.place ? q.place + '.' : '–') + '</td><td>' + htmlEsc_(q.name) + '</td><td class="n">' + v(q.best) + '</td><td class="n dim">' + v(q.second) + '</td></tr>';
+    });
+    h += '</table>';
+  }
+  const rounds = (ev.bracket && ev.bracket.rounds) || [];
+  if (rounds.length) {
+    h += '<h2>Csaták</h2><ul>';
+    rounds.forEach(function (r) { (r.battles || []).forEach(function (b) {
+      if (b.a && b.b) h += '<li>' + htmlEsc_(r.name) + ': ' + (b.winner ? '<b class="g">' + htmlEsc_(b.winner === 'a' ? b.a : b.b) + '</b> › ' + htmlEsc_(b.winner === 'a' ? b.b : b.a) : htmlEsc_(b.a + ' – ' + b.b)) + (b.omt ? ' <span class="o">(OMT)</span>' : '') + '</li>';
+    }); });
+    h += '</ul>';
+  }
+  return h;
+}
+function webSeason_(name) {
+  const s = season_(name);
+  if (!s.ok) return '<p>Nincs megadva bajnokság.</p>';
+  let h = '<h1>' + htmlEsc_(s.name) + '</h1><p class="dim">' + s.rounds.length + ' forduló: ' + htmlEsc_(s.rounds.join(', ')) + '</p>';
+  h += '<table><tr><th>#</th><th>Pilóta</th><th>Pont</th><th>Forduló</th><th>Győzelem</th><th>Legjobb hely</th></tr>';
+  s.rows.forEach(function (e) {
+    h += '<tr><td>' + e.place + '.</td><td>' + webLink_({ page: 'pilot', name: e.name }, e.name) + '</td><td class="n g"><b>' + e.points + '</b></td><td class="n">' + e.rounds +
+      '</td><td class="n">' + e.wins + '</td><td class="n">' + (e.bestPlace || '–') + '</td></tr>';
+  });
+  return h + '</table><p class="dim">Pontok: 1. 100 · 2. 88 · 3. 81 · 4. 75 · 5–8. 69–66 · 9–16. 50–43 · 17–32. 32–17 · csak kvali 10 · kvali 1–3. +3 / +2 / +1</p>';
 }
 
 // Néző gépe – pilóta gépe (0.4.3, D51): ugyanarra a futásra a két mérés, zónánkénti eltéréssel.
@@ -974,6 +1578,23 @@ function doGet(e) {
   if (p.action === 'top') {
     try { return out_(top_(p)); }
     catch (err) { return out_({ ok: false, error: String(err) }); }
+  }
+  // 0.5.0
+  if (p.action === 'season') {
+    try { return out_(season_(String(p.name || ''))); }
+    catch (err) { return out_({ ok: false, error: String(err) }); }
+  }
+  if (p.action === 'besttrace') {
+    try { return out_(bestTrace_(p)); }
+    catch (err) { return out_({ ok: false, error: String(err) }); }
+  }
+  if (p.action === 'fbimage') {
+    try { return out_(fbImageUrl_(p.id)); }
+    catch (err) { return out_({ ok: false, error: String(err) }); }
+  }
+  if (p.page) {
+    try { return page_(p); }
+    catch (err) { return HtmlService.createHtmlOutput('<p>Hiba: ' + htmlEsc_(String(err)) + '</p>'); }
   }
   if (!READ_KEY || READ_KEY === 'IDE_JON_AZ_OLVASO_KULCS' || p.key !== READ_KEY) return out_({ ok: false, error: 'key' });
   const limit = Math.max(1, Math.min(2000, Number(p.limit) || 50));

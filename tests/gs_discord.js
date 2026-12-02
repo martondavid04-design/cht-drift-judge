@@ -167,7 +167,8 @@ ev.bracket = { size: 4, rounds: [
 ev.standings = [{ range: '3–4', name: 'Dani', stage: 'Elődöntő', quali: 4 }, { range: '3–4', name: 'Béla', stage: 'Elődöntő', quali: 2 }];
 r = G.dcAfterEvent_(evMsg(ev));
 e1 = discordReqs().slice(-1)[0];
-p1 = JSON.parse(e1.payload);
+// (0.5.0: during the bracket the message carries the bracket picture – multipart)
+p1 = JSON.parse(typeof e1.payload === 'string' ? e1.payload : e1.payload.payload_json);
 check(r === 'szerkesztve' && e1.method === 'patch', 'tábla: ugyanaz az üzenet szerkesztve');
 check(p1.embeds[0].title.indexOf('Top 4 · most: Döntő') > 0 && p1.embeds[0].description.indexOf('Elődöntő: **Emil** › Béla (One More Time után)') > 0 &&
   p1.embeds[0].description.indexOf('**Még versenyben:** Anna, Emil') > 0, 'csaták, továbbjutók, még versenyben');
@@ -183,7 +184,7 @@ check(r === 'szerkesztve' && e1.payload['files[0]'] && p1.embeds[0].image.url ==
 check(p1.embeds[0].title === '🏁 CHT verseny – Végeredmény' && p1.embeds[0].description.indexOf('🥇 **Emil** – Győztes\n🥈 **Anna** – Döntő\n🥉 **Béla** – Elődöntő') > 0,
   'dobogó: 🥇 Emil, 🥈 Anna, 🥉 Béla');
 check(p1.embeds[0].description.indexOf('4.     Dani') > 0 && p1.embeds[0].description.indexOf('(kvali 4.)') > 0, '4. hely és lejjebb: táblázatban, kvali-helyezéssel');
-const qc2 = requests.filter((x) => x.url.indexOf('quickchart') >= 0).pop();
+const qc2 = requests.filter((x) => x.url === 'https://quickchart.io/chart' && JSON.parse(x.payload).width === 900).pop(); // (0.5.0: the podium; the Facebook / bracket pictures are other requests)
 const ch2 = new Function('return ' + JSON.parse(qc2.payload).chart)();
 check(ch2.data.labels.join() === '2,1,3' && ch2.data.datasets[0].datalabels.labels.name.formatter(0, { dataIndex: 1 }).join('|') === 'Emil|Győztes', 'a kép: 2–1–3 dobogó, középen Emil – Győztes');
 ev.discord = false;

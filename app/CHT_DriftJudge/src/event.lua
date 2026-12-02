@@ -217,7 +217,8 @@ local function post()
 end
 
 -- New competition (this PC directs it).
-function E.create(name)
+function E.create(name, opts)
+  opts = opts or {}
   local okT, t = pcall(os.date, '%Y%m%d-%H%M%S')
   local id = 'v' .. ((okT and t) or tostring(math.floor(clock())))
   E.ev = {
@@ -227,6 +228,7 @@ function E.create(name)
     director = { name = ownName(), steamId = platform.steamID() },
     judgeCount = 2, judges = {}, phase = 'quali', discord = true,
     season = '', round = '',            -- 0.5.0 (F06): championship name and round (points in the data sheet)
+    start = tostring(opts.start or ''), announceSeq = opts.announce and 1 or 0, -- 0.5.0 (F24): Discord announcement
     quali = { from = now(), manual = {}, table = {} },
     current = nil, log = {},
   }
@@ -242,6 +244,39 @@ function E.setDiscord(on)
   if not ev or not E.isDirector() then return end
   ev.discord = on and true or false
   E.touch(on and 'Discord: az állás a csatornára megy' or 'Discord: kikapcsolva (az elküldött üzenet törlődik)')
+end
+
+-- F24: (again) an announcement to the competition's Discord channel (the data sheet sends it).
+function E.announce(start)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  if start ~= nil then ev.start = tostring(start) end
+  ev.announceSeq = (tonumber(ev.announceSeq) or 0) + 1
+  E.touch('bejelentés Discordra' .. ((ev.start or '') ~= '' and (' (kezdés: ' .. ev.start .. ')') or ''))
+end
+
+-- F22: the square result picture for Facebook (the data sheet makes it) – opened in the browser.
+function E.openFacebookImage(cb)
+  local ev = E.ev
+  if not ev then return false end
+  if not (app and app.upload and app.upload.target():find('^https://')) then return false end
+  storage.fetchJSON(E.url('fbimage', { id = ev.id }), function(err, data)
+    local ok = not err and type(data) == 'table' and data.ok == true and type(data.url) == 'string'
+    if ok and callable(os.openURL) then pcall(os.openURL, data.url) end
+    if cb then cb(ok, ok and data.url or tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz')) end
+  end)
+  return true
+end
+
+-- F28: the results website (the data sheet's page) in the browser.
+function E.openWebsite(page, params)
+  if not (app and app.upload and app.upload.target():find('^https://')) or not callable(os.openURL) then return false end
+  local p = { }
+  for k, v in pairs(params or {}) do p[k] = v end
+  local u = app.upload.target() .. '?page=' .. tostring(page or 'home')
+  for k, v in pairs(p) do u = u .. '&' .. k .. '=' .. tostring(v):gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end) end
+  local ok = pcall(os.openURL, u)
+  return ok
 end
 
 function E.standings()
