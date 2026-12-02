@@ -22,7 +22,7 @@ schema.uiDefaults = {
   showCarPoint = false, autoOpenResult = true, saveAborted = false, carMode = 'auto', todoMode = 'panel',
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
-  broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true,
+  broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
 }
 
 schema.groups = {
@@ -331,6 +331,9 @@ schema.items = {
   { key = 'autoCamera', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kamera magától a csatára (bírók, közvetítő)', desc = 'Ha a versenyigazgató élesít egy tandem futást, a kamera magától vált: a verseny 1. bírója a leadre, a 2. a chase-re (A13), a közvetítő gépe a leadre. Ha a saját autód a csatában van, nem vált.',
     effect = 'a kamera', keywords = 'kamera bíró közvetítő focus' },
+  { key = 'ghostLine', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Szellemvonal (a legjobb futásod)', desc = 'A saját legjobb futásod nyomvonala ezen a pályaterven a pályán, a szög szerint színezve (piros: kevés, zöld: a célszög). Edzéshez: látszik, hol mentél máshol, mint a legjobb futásodon. A Pálya fülön nem látszik.',
+    effect = 'a pályán látható rajz', keywords = 'szellem ghost vonal legjobb edzés' },
   { key = 'battleLines', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Tandem nyomvonalak a pályán (bírók)', desc = 'A legutóbbi tandem futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő futás indulásáig – látszik, követte-e a chase a lead vonalát.',
     effect = 'a pályán látható rajz', keywords = 'nyomvonal vonal tandem lead chase' },

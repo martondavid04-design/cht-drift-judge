@@ -459,8 +459,89 @@ def broadcast_features():
     check(B.lastPanels.order is True, 'a Most / Készül sáv kirajzolva')
     check(not errors(g), 'nincs hiba')
 
+
+def pilot_training():
+    print('Pilóták: szellemvonal, zónastatisztika, futás-összevetés, TOP autónként, tandem edzés, teszt-jelölés (F30–F35, F40):')
+    L, g, stub, app = app_base(cars=2)
+    fake_clock(L)
+    Tr = req(L, 'src/training')
+    app.settings.ui.testTag = 'T82'
+    drive_biased(stub, 0, angle=30)
+    r1 = app.lastResult
+    pts, best, when = Tr.ghost(app)
+    check(r1 is not None and pts is not None and abs(best - r1.final) < 1e-9 and len(lua_list(pts)) > 20,
+          'az első futás lett a szellemvonal (%s pont, %d pont a vonalon)' % (r1 and '%.2f' % r1.final, len(lua_list(pts)) if pts else 0))
+    first_best = best
+    drive_biased(stub, 0, angle=12)
+    r2 = app.lastResult
+    pts, best, when = Tr.ghost(app)
+    check(r2.final < first_best and abs(best - first_best) < 1e-9, 'gyengébb futás után marad a régi szellemvonal (%.2f < %.2f)' % (r2.final, first_best))
+    # the index: zones and the test's number
+    Runs = req(L, 'src/ui_runs')
+    Runs.invalidate()
+    ents = [e for e in lua_list(Runs.entries()) if e.tag is None]
+    check(len(ents) == 2 and all(e.test == 'T82' for e in ents) and all(e.zones is not None and len(lua_list(e.zones)) > 0 for e in ents),
+          'a futások mellé a teszt száma (T82) és a zónák pontja is mentődik')
+    runs = posts_of(stub, 'run')
+    check(runs and runs[-1].get('test') == 'T82' and runs[-1].get('trackName'), 'a közös táblázatba is megy: teszt = T82, a pálya neve (%s)' % (runs[-1].get('trackName') if runs else '-'))
+    st = Tr.zoneStats(Runs.entries(), app.layout.name, 10)
+    zs = lua_list(st.zones)
+    check(st.runs == 2 and len(zs) >= 2 and all(z.max > 0 and z.best >= z.avg for z in zs), 'zónastatisztika: %d futás, %d zóna (átlag ≤ legjobb ≤ max)' % (st.runs, len(zs)))
+    # comparison: this run against the ghost (aligned by position)
+    run = Tr.series(r2.trace, 1)
+    rows = lua_list(Tr.align(run, pts))
+    check(len(rows) > 20 and max(r.gap for r in rows) < 3.0, 'összevetés: a két futás pontjai hely szerint párosítva (legnagyobb eltérés %.1f m)' % max(r.gap for r in rows))
+    check(sum(r.ra - r.a for r in rows) / len(rows) > 5, 'a mostani (kisebb szögű) futás szöge kevesebb, mint a legjobbé')
+    # the TOP 1 run from the data sheet
+    import urllib.parse
+    T = req(L, 'src/top')
+    url = req(L, 'src/upload').target() + '?action=besttrace&track=' + urllib.parse.quote(T.track(), safe='-_.~') + '&layout=' + urllib.parse.quote(app.layout.name, safe='-_.~')
+    stub.webResponses[url] = json.dumps({'ok': True, 'name': 'Béla', 'final': 93.3, 'time': 't', 'pts': [[2.0, 0.0, z, 40.0, 60.0] for z in range(0, 140, 2)]})
+    Tr.fetchTop1(app)
+    advance(stub, 1)
+    check(Tr.top1.state == 'ok' and Tr.top1.name == 'Béla' and len(lua_list(Tr.top1.pts)) == 70, 'a pálya TOP 1 futása a táblázatból (Béla, 93.3)')
+    R = req(L, 'src/ui_result')
+    R.trainingSection(app)
+    R.setCompareRef('best')
+    R.compareSection(r2, app)
+    R.setCompareRef('top')
+    R.compareSection(r2, app)
+    check(not errors(g), 'az Eredmény fül „Edzés” és „Összevetés grafikonon” része rajzol (saját legjobb és TOP 1)')
+    # TOP per car (F34)
+    T.setCar('E36')
+    check(T.car == 'E36' and '&car=E36' in T.url('t', 'l', 0, 5, T.car), 'TOP autónként: a kérésben &car=E36')
+    T.setCar('')
+    # ghost on the track (3D)
+    stub.drawn = 0
+    check(app.settings.ui.ghostLine is not False, 'a szellemvonal alapból bekapcsolva (Beállítások → Megjelenés)')
+    check(not errors(g), 'nincs hiba')
+
+    # tandem practice: car 1 leads, this PC's own car (0) chases
+    L, g, stub, app = app_base(cars=2)
+    fake_clock(L)
+    P = req(L, 'src/practice')
+    cands = lua_list(P.candidates())
+    check(len(cands) == 2 and cands[0].index == 1, 'tandem edzés: a többi autó választható (%s)' % [c.name for c in cands])
+    ok = P.start(1, 'chase')
+    check(ok and P.on and P.tracker is not None and P.live().state == 'armed', 'elindítva: vár a lead START-áthaladására')
+    drive_pair(L, g, 1, 0)
+    hist = lua_list(P.history)
+    check(len(hist) == 1 and hist[0].prox.avg is not None and hist[0].prox.avg < 8, 'a futás után: közelség átlag %.1f m, legkisebb %.1f m' % (hist[0].prox.avg, hist[0].prox.min) if hist else 'nincs eredmény')
+    check(P.tracker is not None and P.tracker.state == 'armed', 'a következő futás magától élesedett')
+    check(hist and 'közelség átlag' in P.text(hist[0]), 'összefoglaló sor: ' + (P.text(hist[0])[:90] if hist else '-'))
+    drive_pair(L, g, 1, 0, contact_at=(60, 70))
+    hist = lua_list(P.history)
+    check(len(hist) == 2 and hist[0].contacts > 0, 'kontaktus is látszik (%d)' % (hist[0].contacts if hist else -1))
+    V = req(L, 'src/ui_live')
+    for _ in range(2):
+        g.script.windowMain(0.016)
+        g.script.windowHud(0.016)
+    P.stop()
+    check(P.on is False, 'leállítva')
+    check(not errors(g), 'nincs hiba')
+
 # ---------------------------------------------------------------------------------------------------
-SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features]
+SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features, pilot_training]
 
 
 def main():

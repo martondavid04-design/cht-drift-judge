@@ -7785,6 +7785,138 @@ end
 return P
 end
 
+__modules['src/practice'] = function(...)
+-- CHT Drift Judge – tandem practice without a competition (0.5.0, F35). A pilot picks the other car (and
+-- who leads); every time the lead crosses the START line, the run is measured on this PC like in a battle
+-- (src/tandem.lua): proximity, angle difference, line, contacts, who could be at fault. After the run the
+-- summary shows in the Élő tab (and the status line), the last 10 are kept, and the next run is armed by
+-- itself. Nothing is sent anywhere – it is the pilot's own practice.
+
+local tandem = require('src/tandem')
+
+local P = {}
+P.on = false
+P.other = nil          -- the other car's index on this PC
+P.myRole = 'chase'     -- 'chase' | 'lead' (this PC's own car)
+P.tracker = nil
+P.history = {}         -- newest first: { at, lead, chase, prox = {avg, min, near, weak, far}, angle, line, contacts, faults, pass, leadPts, chasePts }
+P.maxHistory = 10
+P.clockFn = nil
+local function clock() return (P.clockFn or os.clock)() end
+local app = nil
+
+function P.init(a) app = a end
+
+local function nameOf(i)
+  local ok, n = pcall(ac.getDriverName, i)
+  return ok and n and tostring(n) or '?'
+end
+
+-- The cars to choose from (connected, not this PC's own).
+function P.candidates()
+  local out = {}
+  local okS, sim = pcall(ac.getSim)
+  local n = okS and sim and sim.carsCount or 1
+  for i = 1, n - 1 do
+    local ok, c = pcall(ac.getCar, i)
+    if ok and c and c.isConnected ~= false then out[#out + 1] = { index = i, name = nameOf(i) } end
+  end
+  return out
+end
+
+local function newTracker()
+  if not app or not app.compiled or P.other == nil then return nil end
+  local lead = P.myRole == 'lead' and 0 or P.other
+  local chase = P.myRole == 'lead' and P.other or 0
+  local okL, lc = pcall(ac.getCar, lead)
+  local okC, cc = pcall(ac.getCar, chase)
+  return tandem.new({ lead = lead, chase = chase, leadName = nameOf(lead), chaseName = nameOf(chase) }, app.compiled, app.cfg,
+    { steerLead = okL and lc and lc.steerLock or nil, steerChase = okC and cc and cc.steerLock or nil })
+end
+
+function P.start(other, myRole)
+  P.other = other
+  P.myRole = myRole == 'lead' and 'lead' or 'chase'
+  P.on = true
+  P.tracker = newTracker()
+  return P.tracker ~= nil
+end
+
+function P.stop()
+  P.on, P.tracker = false, nil
+end
+
+local function summarize(s)
+  if not s then return nil end
+  local p = s.prox or {}
+  local fault = nil
+  local c1 = s.contacts and s.contacts[1]
+  if c1 then fault = c1.leadFault and 'lead' or 'chase' end
+  return {
+    at = clock(), time = app and app.nowText and app.nowText() or '', lead = s.lead, chase = s.chase,
+    prox = { avg = p.avg, min = p.min, near = p.near, weak = p.weak, far = p.far },
+    angle = s.angle and s.angle.avgDiff, within = s.angle and s.angle.within, line = s.line and s.line.avgDev,
+    init = s.init and s.init.diff, late = s.init and s.init.late,
+    contacts = #(s.contacts or {}), fault = fault, pass = s.pass ~= nil,
+    leadPts = s.leadPts, chasePts = s.chasePts,
+    incomplete = s.incomplete,
+  }
+end
+P.summarize = summarize
+
+-- One line for the status bar / the list.
+function P.text(h)
+  if not h then return '' end
+  local function m(v) return v and string.format('%.1f m', v) or '–' end
+  local parts = { string.format('közelség átlag %s, legkisebb %s, 3 m-en belül %s', m(h.prox.avg), m(h.prox.min),
+    h.prox.near and string.format('%.0f%%', h.prox.near * 100) or '–') }
+  if h.angle then parts[#parts + 1] = string.format('szög a leadhez %+.0f°', h.angle) end
+  if h.line then parts[#parts + 1] = string.format('vonal %.1f m', h.line) end
+  if h.contacts > 0 then parts[#parts + 1] = string.format('KONTAKTUS %d (%s hibája lehet)', h.contacts, h.fault == 'lead' and 'a lead' or 'a chase') end
+  if h.pass then parts[#parts + 1] = 'ELŐZÉS' end
+  return table.concat(parts, ' · ')
+end
+
+-- Every frame.
+function P.update(dt)
+  if not P.on then return end
+  local okC, c = pcall(ac.getCar, P.other or -1)
+  if not okC or not c or c.isConnected == false then
+    P.stop()
+    if app and app.status then app.status('Tandem edzés: a másik autó lement a szerverről – leállítva.', rgbm(1, 0.62, 0.22, 1)) end
+    return
+  end
+  if not P.tracker then P.tracker = newTracker() end
+  local tr = P.tracker
+  if not tr or not dt or dt <= 0 then return end
+  local ok, err = pcall(tr.update, tr, dt)
+  if not ok then P.tracker = nil return end
+  if tr.state == 'done' then
+    local h = summarize(tr.summary)
+    if h then
+      table.insert(P.history, 1, h)
+      while #P.history > P.maxHistory do table.remove(P.history) end
+      if app and app.status then app.status('Tandem edzés: ' .. P.text(h), rgbm(0.35, 0.88, 0.55, 1), 12) end
+    end
+    P.lastPaths = { lead = tr.path, chase = tr.chasePath }
+    P.tracker = newTracker() -- the next run, armed by itself
+  end
+end
+
+-- The live state for the UI: 'off' | 'armed' | 'running' and the proximity now.
+function P.live()
+  if not P.on then return { state = 'off' } end
+  local tr = P.tracker
+  if not tr then return { state = 'armed' } end
+  local lv = tr:live()
+  return { state = tr.state == 'running' and 'running' or 'armed', prox = lv and lv.prox, contacts = lv and lv.contacts or 0 }
+end
+
+function P._reset() P.on, P.other, P.tracker, P.history, P.lastPaths = false, nil, nil, {}, nil end
+
+return P
+end
+
 __modules['src/roles'] = function(...)
 -- CHT Drift Judge – judges and broadcaster PCs chosen in the game by a server admin (0.3.15).
 --
@@ -7993,7 +8125,7 @@ schema.uiDefaults = {
   showCarPoint = false, autoOpenResult = true, saveAborted = false, carMode = 'auto', todoMode = 'panel',
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
-  broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true,
+  broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
 }
 
 schema.groups = {
@@ -8302,6 +8434,9 @@ schema.items = {
   { key = 'autoCamera', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kamera magától a csatára (bírók, közvetítő)', desc = 'Ha a versenyigazgató élesít egy tandem futást, a kamera magától vált: a verseny 1. bírója a leadre, a 2. a chase-re (A13), a közvetítő gépe a leadre. Ha a saját autód a csatában van, nem vált.',
     effect = 'a kamera', keywords = 'kamera bíró közvetítő focus' },
+  { key = 'ghostLine', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Szellemvonal (a legjobb futásod)', desc = 'A saját legjobb futásod nyomvonala ezen a pályaterven a pályán, a szög szerint színezve (piros: kevés, zöld: a célszög). Edzéshez: látszik, hol mentél máshol, mint a legjobb futásodon. A Pálya fülön nem látszik.',
+    effect = 'a pályán látható rajz', keywords = 'szellem ghost vonal legjobb edzés' },
   { key = 'battleLines', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Tandem nyomvonalak a pályán (bírók)', desc = 'A legutóbbi tandem futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő futás indulásáig – látszik, követte-e a chase a lead vonalát.',
     effect = 'a pályán látható rajz', keywords = 'nyomvonal vonal tandem lead chase' },
@@ -11377,6 +11512,214 @@ end
 return T
 end
 
+__modules['src/training'] = function(...)
+-- CHT Drift Judge – practice tools for the pilot (0.5.0):
+--   F30  ghost line: the pilot's best run on this track / layout, on the road (red → green by the angle),
+--        kept in the settings (also online: ac.storage), so it is there next time too;
+--   F31  zone statistics: the last 10 own runs zone by zone (average, best, how much was lost on average) –
+--        which zone to practise;
+--   F32  two runs side by side: the angle and the speed along the track (the current run against the own
+--        best, or against the track's TOP 1 from the shared data sheet).
+
+local storage = require('src/storage')
+local geom = require('src/geom')
+
+local T = {}
+T.ghostMax = 30            -- tracks / layouts kept
+T.ghostStep = 1.0          -- m between the stored points
+T.statsRuns = 10
+
+local function key(app)
+  return tostring(storage.trackKey()) .. '|' .. tostring(app.layout and app.layout.name or '')
+end
+T.key = key
+
+-- trace rows of a result: { px, pz, angle, speed, rx, rz, py } (10 Hz) → { x, y, z, a, v, d } every `step` m
+function T.series(trace, step)
+  step = step or T.ghostStep
+  local out = {}
+  if type(trace) ~= 'table' then return out end
+  local d, last = 0, nil
+  for _, r in ipairs(trace) do
+    local x, z = tonumber(r[1]), tonumber(r[2])
+    if x and z then
+      if last then d = d + geom.dist(last.x, last.z, x, z) end
+      if not last or d - (out[#out] and out[#out].d or -1e9) >= step then
+        out[#out + 1] = { x = x, y = tonumber(r[7]) or 0, z = z, a = tonumber(r[3]) or 0, v = tonumber(r[4]) or 0, d = d }
+      end
+      last = { x = x, z = z }
+    end
+  end
+  return out
+end
+
+-- compact form for the settings: { x, y, z, a, v } rounded
+local function pack(pts)
+  local out = {}
+  for i, p in ipairs(pts) do
+    out[i] = { math.floor(p.x * 100 + 0.5) / 100, math.floor(p.y * 100 + 0.5) / 100, math.floor(p.z * 100 + 0.5) / 100,
+      math.floor(p.a * 10 + 0.5) / 10, math.floor(p.v * 10 + 0.5) / 10 }
+  end
+  return out
+end
+local function unpack(rows)
+  local out, d, last = {}, 0, nil
+  for i, r in ipairs(rows or {}) do
+    local p = { x = r[1], y = r[2], z = r[3], a = r[4], v = r[5] }
+    if last then d = d + geom.dist(last.x, last.z, p.x, p.z) end
+    p.d = d
+    out[i] = p
+    last = p
+  end
+  return out
+end
+T.unpack = unpack
+
+local cache = { key = nil, pts = nil, final = nil }
+
+-- The own run finished (not a followed car): the best one becomes the ghost.
+function T.noteOwnRun(app, res)
+  if type(res) ~= 'table' or res.zeroRun or (res.final or 0) <= 0 then return false end
+  local ui_ = app.settings.ui
+  if type(ui_.ghosts) ~= 'table' then ui_.ghosts = {} end
+  local k = key(app)
+  local g = ui_.ghosts[k]
+  if type(g) == 'table' and (tonumber(g.final) or 0) >= res.final then return false end
+  local pts = T.series(res.trace)
+  if #pts < 5 then return false end
+  ui_.ghosts[k] = { final = res.final, time = storage.timestampHuman(), pts = pack(pts) }
+  -- keep the newest ones only
+  local n, oldest, oldestK = 0, nil, nil
+  for kk, gg in pairs(ui_.ghosts) do
+    n = n + 1
+    if type(gg) == 'table' and (not oldest or tostring(gg.time) < oldest) then oldest, oldestK = tostring(gg.time), kk end
+  end
+  if n > T.ghostMax and oldestK then ui_.ghosts[oldestK] = nil end
+  cache.key = nil
+  if app.saveSoon then app.saveSoon() end
+  return true
+end
+
+-- The ghost of this track / layout: points { x, y, z, a, v, d }, its score, its time (or nil).
+function T.ghost(app)
+  local k = key(app)
+  local g = type(app.settings.ui.ghosts) == 'table' and app.settings.ui.ghosts[k] or nil
+  if type(g) ~= 'table' or type(g.pts) ~= 'table' then return nil end
+  if cache.key ~= k or cache.final ~= g.final then cache = { key = k, pts = unpack(g.pts), final = g.final } end
+  return cache.pts, g.final, g.time
+end
+
+function T.clearGhost(app)
+  if type(app.settings.ui.ghosts) == 'table' then app.settings.ui.ghosts[key(app)] = nil end
+  cache.key = nil
+  if app.saveSoon then app.saveSoon() end
+end
+
+-- 3D: the ghost line (Beállítások / Élő fül: on by default; not while a competition is directed / judged here).
+function T.draw3D(app, draw3d)
+  if app.settings.ui.ghostLine == false then return end
+  local pts = T.ghost(app)
+  if not pts then return end
+  draw3d.drawPath(pts, nil, app.cfg and app.cfg.angleTarget or 72, 1)
+end
+
+-- F31: the last n own runs of this layout, zone by zone. → { runs = n, zones = { { name, count, avg, best, max, lost }, … } }
+function T.zoneStats(entries, layoutName, n)
+  n = n or T.statsRuns
+  local runs = {}
+  for _, e in ipairs(entries or {}) do
+    if e.tag == nil and not e.spectated and e.layout == layoutName and type(e.zones) == 'table' and #e.zones > 0 then
+      runs[#runs + 1] = e
+    end
+  end
+  table.sort(runs, function(a, b) return tostring(a.time or a.file or '') > tostring(b.time or b.file or '') end)
+  while #runs > n do table.remove(runs) end
+  local byName, order = {}, {}
+  for _, e in ipairs(runs) do
+    for _, z in ipairs(e.zones) do
+      local nm = tostring(z.n or z.name or '?')
+      local s = byName[nm]
+      if not s then s = { name = nm, count = 0, sum = 0, best = 0, max = 0 }; byName[nm] = s; order[#order + 1] = nm end
+      local p = tonumber(z.p) or 0
+      if e.zero then p = 0 end
+      s.count, s.sum = s.count + 1, s.sum + p
+      s.best = math.max(s.best, p)
+      s.max = math.max(s.max, tonumber(z.m) or 0)
+    end
+  end
+  local out = {}
+  for _, nm in ipairs(order) do
+    local s = byName[nm]
+    s.avg = s.count > 0 and s.sum / s.count or 0
+    s.lost = math.max(0, s.max - s.avg)
+    out[#out + 1] = s
+  end
+  return { runs = #runs, zones = out }
+end
+
+-- The zone summary kept in the run index (for the statistics).
+function T.zoneSummary(res)
+  local out = {}
+  for _, z in ipairs(res and res.zones or {}) do
+    out[#out + 1] = { n = z.name, p = math.floor((z.points or 0) * 1000 + 0.5) / 1000, m = math.floor((z.maxPoints or 0) * 1000 + 0.5) / 1000 }
+  end
+  return out
+end
+
+-- F32: the reference for the comparison ('best' = own best, 'top' = the track's TOP 1 from the data sheet).
+T.top1 = { state = 'none' }
+function T.fetchTop1(app, cb)
+  local up = app.upload
+  local okT, target = pcall(function() return up and up.target and up.target() or '' end)
+  if not okT or not tostring(target):find('^https://') then T.top1 = { state = 'off' } return end
+  local okI, track = pcall(ac.getTrackFullID, '/')
+  local layoutName = app.layout and app.layout.name or ''
+  local k = tostring(track) .. '|' .. layoutName
+  if T.top1.key == k and (T.top1.state == 'loading' or T.top1.state == 'ok') then return end
+  T.top1 = { state = 'loading', key = k }
+  local function enc(v) return (tostring(v):gsub('[^%w%-_%.~]', function(c) return string.format('%%%02X', c:byte()) end)) end
+  local url = target .. '?action=besttrace&track=' .. enc(okI and track or '') .. '&layout=' .. enc(layoutName)
+  storage.fetchJSON(url, function(err, data)
+    if T.top1.key ~= k then return end
+    if err or type(data) ~= 'table' or data.ok ~= true or type(data.pts) ~= 'table' then
+      T.top1 = { state = 'error', key = k, error = tostring(err or (type(data) == 'table' and data.error) or 'rossz válasz') }
+    else
+      local rows = {}
+      for i, r in ipairs(data.pts) do rows[i] = { tonumber(r[1]) or 0, tonumber(r[2]) or 0, tonumber(r[3]) or 0, tonumber(r[4]) or 0, tonumber(r[5]) or 0 } end
+      T.top1 = { state = 'ok', key = k, pts = unpack(rows), name = tostring(data.name or '?'), final = tonumber(data.final) or 0, time = tostring(data.time or '') }
+    end
+    if cb then pcall(cb, T.top1.state == 'ok') end
+  end)
+end
+
+-- Two series along the track: the reference's d is matched to the run by position (the nearest point of
+-- the reference to each point of the run), so a different start does not shift the curves.
+function T.align(run, ref)
+  local out = {}
+  if not run or not ref or #run == 0 or #ref == 0 then return out end
+  local j = 1
+  for i, p in ipairs(run) do
+    -- search around the last match (the lines go the same way)
+    local best, bd = j, math.huge
+    for q = math.max(1, j - 20), math.min(#ref, j + 60) do
+      local dd = geom.dist(p.x, p.z, ref[q].x, ref[q].z)
+      if dd < bd then best, bd = q, dd end
+    end
+    if bd > 15 then
+      for q = 1, #ref do
+        local dd = geom.dist(p.x, p.z, ref[q].x, ref[q].z)
+        if dd < bd then best, bd = q, dd end
+      end
+    end
+    j = best
+    out[i] = { d = p.d, a = p.a, v = p.v, ra = ref[best].a, rv = ref[best].v, gap = bd }
+  end
+  return out
+end
+
+return T
+end
+
 __modules['src/ui_broadcast'] = function(...)
 -- CHT Drift Judge – broadcaster HUD (B03, B04, 0.4.0): a full-screen overlay for the stream (Streamlabs,
 -- designed for 1920×1080, scaled to the screen).
@@ -12900,6 +13243,16 @@ local function topPanel(app, list)
       Top.setDays(pr[1])
     end
   end
+  -- F34: only one car
+  if #(Top.cars or {}) > 1 then
+    ui.sameLine(0, 12)
+    if U.button(((Top.car or '') == '' and '● ' or '') .. 'Minden autó##drvTopCarAll', 0, false, 'Minden autó futása.') then Top.setCar('') end
+    for i, c in ipairs(Top.cars) do
+      if i > 8 then break end
+      ui.sameLine(0, 4)
+      if U.button((Top.car == c and '● ' or '') .. c .. '##drvTopCar' .. i, 0, false, 'Csak ' .. c .. ' futásai.') then Top.setCar(c) end
+    end
+  end
   ui.sameLine(0, 12)
   if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
   ui.sameLine(0, 6)
@@ -14031,6 +14384,9 @@ Live.tabBlocks = {
   { key = 'faults', label = 'Hibaszámláló', desc = 'A futás hibái kategóriánként, a szabállyal együtt.' },
   { key = 'zones', label = 'Zónák eddig', desc = 'Futás közben zónánként a Line, az Angle és a pont.' },
   { key = 'controls', label = 'Futás kezelése', desc = 'Futás lezárása, elvetése, szabad felvétel.' },
+  -- 0.5.0
+  { key = 'practice', label = 'Tandem edzés', desc = 'Verseny nélkül: válaszd ki a másik autót, és minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktusokat (F35).' },
+  { key = 'testtag', label = 'Teszt jelölése', desc = 'A futások mellé a teszt száma (pl. T82) kerül – a közös táblázatban egy teszt minden futása egyben látszik (F40).' },
 }
 
 function Live.tabState(app)
@@ -14343,8 +14699,66 @@ blockDraw.controls = function(app, live)
   if rec then ui.textColored(string.format('Felvétel: %.0f s', app.freeRecordTime()), U.col.red) end
 end
 
+-- F35: tandem practice (src/practice.lua)
+blockDraw.practice = function(app, live)
+  local P = app.practice
+  if not P then return end
+  local lv = P.live()
+  if not P.on then
+    local cands = P.candidates()
+    if #cands == 0 then U.text('Nincs más autó a szerveren.', 12, U.col.dim) return end
+    U.text('Ki a másik autó?', 12, U.col.dim)
+    for i, c in ipairs(cands) do
+      if i > 12 then break end
+      ui.sameLine(0, 6)
+      if U.button(c.name .. ' vezet##prL' .. c.index, 0, false, 'Ő a lead, te a chase: a program a közelségedet, a szögedet és a vonaladat méri hozzá képest.') then P.start(c.index, 'chase') end
+      ui.sameLine(0, 4)
+      if U.button('én vezetek##prC' .. c.index, 0, false, 'Te vagy a lead, ' .. c.name .. ' a chase.') then P.start(c.index, 'lead') end
+    end
+    U.text('Csak ezen a gépen mér (nem megy sehova). A futás a lead START-áthaladásától számít, a FINISH után magától kezdődik a következő.', 11, U.col.dim)
+  else
+    local okN, other = pcall(ac.getDriverName, P.other)
+    U.text(string.format('Tandem edzés: %s %s', P.myRole == 'chase' and 'te követed:' or 'téged követ:', okN and tostring(other) or '?'), 14, U.col.text, true)
+    ui.sameLine(0, 12)
+    U.text(lv.state == 'running' and 'fut' or 'vár a lead START-áthaladására', 12, lv.state == 'running' and U.col.green or U.col.yellow)
+    ui.sameLine(0, 12)
+    if U.button('Leállítás##prStop', 0, false, 'A tandem edzés vége.') then P.stop() end
+    if lv.prox then
+      local d = lv.prox
+      U.text(string.format('Közelség most: %.1f m', d), 20, d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange), true)
+    end
+  end
+  for i, h in ipairs(P.history) do
+    if i > 10 then break end
+    U.wrapped(string.format('%s  %s', tostring(h.time or ''), P.text(h)), 12, h.contacts > 0 and U.col.orange or U.col.text)
+  end
+end
+
+-- F40: the test's number goes with every run (the shared data sheet shows a test's runs together)
+blockDraw.testtag = function(app, live)
+  local ui_ = app.settings.ui
+  local cur = tostring(ui_.testTag or '')
+  U.text('Teszt száma:', 12, U.col.dim)
+  ui.sameLine(100)
+  ui.setNextItemWidth(120)
+  local t = ui.inputText('##testTag', cur)
+  if type(t) == 'string' and t ~= cur then
+    ui_.testTag = t:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 24)
+    if app.saveSoon then app.saveSoon() end
+  end
+  U.tip('Pl. T82 – a következő futások mellé ez kerül (a Futások lapon a „Teszt” oszlopba). Üresen hagyva nincs jelölés.')
+  for _, q in ipairs({ 'T79', 'T80', 'T81', 'T82', 'T83' }) do
+    ui.sameLine(0, 4)
+    if U.button(q .. '##tt' .. q, 0, false, q .. ' jelölése') then ui_.testTag = q; if app.saveSoon then app.saveSoon() end end
+  end
+  ui.sameLine(0, 8)
+  if U.button('Törlés##ttClear', 0, cur == '', 'Nincs jelölés.') then ui_.testTag = ''; if app.saveSoon then app.saveSoon() end end
+  if cur ~= '' then U.text('A következő futások jelölése: ' .. cur, 12, U.col.purple, true) end
+end
+
 local blockSub = {
   gauge = 'szög, sebesség, pedálok, hajtás', faults = 'kategóriák és szabályok', zones = 'élő részpontok', controls = 'lezárás, elvetés, felvétel',
+  practice = 'közelség, szög, vonal – verseny nélkül', testtag = 'a teszt száma a futások mellé',
 }
 
 function Live.drawTab(app)
@@ -14385,6 +14799,13 @@ function Live.drawHud(app)
   local k = type(ui_.hudScale) == 'number' and geom.clamp(ui_.hudScale, 0.75, 1.5) or 1
   local w = math.max(160, ui.availableSpaceX())
   Live.drawWatched(app, k)
+  if (ui_.testTag or '') ~= '' then U.text('teszt: ' .. tostring(ui_.testTag), 11 * k, U.col.purple) end
+  local P = app.practice
+  if P and P.on then
+    local lv = P.live()
+    U.text(lv.prox and string.format('Tandem: %.1f m', lv.prox) or 'Tandem edzés: vár', 14 * k,
+      lv.prox and (lv.prox <= 3 and U.col.green or (lv.prox <= 4 and U.col.yellow or U.col.orange)) or U.col.dim, true)
+  end
   Live.drawDetails(app, w, false, k)
   if not visibility.masterOn(app.settings) then
     U.text('Pályarajz: KI' .. (app.hotkeyText and ('  (' .. app.hotkeyText('zones') .. ')') or ''), 12 * k, U.col.dim)
@@ -14438,8 +14859,11 @@ R.sections = {
   { key = 'map', label = 'Pályatérkép és zóna részletei', desc = 'Felülnézet a nyomvonallal, a zónákkal és az eseményekkel.' },
   { key = 'events', label = 'Események', desc = 'Minden jelzés időrendben.' },
   { key = 'stats', label = 'Futás adatai', desc = 'Idő, sebességek, szögek.' },
+  -- 0.5.0
+  { key = 'training', label = 'Edzés: zónák az utolsó 10 futásban', desc = 'A saját utolsó 10 futásod ezen a pályaterven, zónánként: átlag, legjobb, mennyit vesztesz átlagosan – melyik zónát érdemes gyakorolni (F31).' },
+  { key = 'compare', label = 'Összevetés grafikonon', desc = 'Ez a futás és a saját legjobbad (vagy a pálya TOP 1 futása a közös táblázatból): a szög és a sebesség a pálya mentén (F32).' },
 }
-local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false }
+local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false, training = false, compare = false }
 
 function R.sectionState(app)
   local ui_ = app.settings.ui
@@ -14915,6 +15339,95 @@ end
 
 -- res: result table; meta: {header, time, layoutName}; l: layout used (for the map); compiled optional;
 -- app optional (for the "jump to zone" actions).
+-- 0.5.0 (F31): the last 10 own runs zone by zone ------------------------------------------------------------
+local training = require('src/training')
+local function trainingSection(app)
+  local Runs = require('src/ui_runs')
+  local st = training.zoneStats(Runs.entries(), app.layout and app.layout.name or '', training.statsRuns)
+  if st.runs == 0 then
+    U.text('Még nincs saját futásod ezen a pályaterven (a 0.5.0 óta mentettek számítanak).', 12, U.col.dim)
+    return
+  end
+  U.text(string.format('%d futás alapján (a nullás kör minden zónában 0). Elöl az, ahol a legtöbbet veszted.', st.runs), 12, U.col.dim)
+  local zones = {}
+  for i, z in ipairs(st.zones) do zones[i] = z end
+  table.sort(zones, function(a, b) return a.lost > b.lost end)
+  for i, z in ipairs(zones) do
+    U.text(z.name, 13, i == 1 and U.col.orange or U.col.text, i == 1)
+    ui.sameLine(120)
+    U.text(string.format('átlag %s / %s', U.t1(z.avg), U.t1(z.max)), 12, U.col.text)
+    ui.sameLine(260)
+    U.bar(160, 6, z.max > 0 and z.avg / z.max or 0, U.scoreColor(z.max > 0 and z.avg / z.max * 100 or 0))
+    ui.sameLine(440)
+    U.text(string.format('legjobb %s · átlagosan −%s', U.t1(z.best), U.t1(z.lost)), 12, z.lost > 0.5 and U.col.orange or U.col.dim)
+  end
+  local pts, best, when = training.ghost(app)
+  if pts then
+    ui.offsetCursorY(4)
+    U.text(string.format('Szellemvonal: a legjobb futásod (%s, %s) a pályán, a szög szerint színezve (piros → zöld).', U.t1(best), tostring(when or '')), 12, U.col.dim)
+    ui.sameLine(0, 8)
+    if U.button('Törlés##ghostClear', 0, false, 'A szellemvonal (a tárolt legjobb futás) törlése ezen a pályaterven.') then training.clearGhost(app) end
+  end
+end
+
+-- F32: this run and a reference along the track ---------------------------------------------------------------
+local cmpRef = 'best'
+local function plot(w, h, rows, field, rfield, maxV, label, unit)
+  local p0 = ui.getCursor()
+  ui.drawRectFilled(p0, p0 + vec2(w, h), rgbm(1, 1, 1, 0.04), 4)
+  local n = #rows
+  local dMax = n > 0 and math.max(1, rows[n].d) or 1
+  local function pt(d, v) return p0 + vec2(d / dMax * (w - 8) + 4, h - 4 - geom.clamp(v / maxV, 0, 1) * (h - 18)) end
+  for i = 2, n do
+    local a, b = rows[i - 1], rows[i]
+    ui.drawLine(pt(a.d, a[rfield] or 0), pt(b.d, b[rfield] or 0), rgbm(1, 1, 1, 0.45), 1.5)
+    ui.drawLine(pt(a.d, a[field] or 0), pt(b.d, b[field] or 0), U.col.green, 2)
+  end
+  U.drawText(label, 12, p0 + vec2(6, 2), U.col.dim)
+  U.drawText(string.format('%d %s', maxV, unit), 11, p0 + vec2(w - 60, 2), U.col.dim)
+  ui.dummy(vec2(w, h + 4))
+end
+R.plot = plot
+
+local function compareSection(res, app)
+  U.text('Összevetés:', 12, U.col.dim)
+  for _, opt in ipairs({ { 'best', 'saját legjobb' }, { 'top', 'a pálya TOP 1 futása' } }) do
+    ui.sameLine(0, 6)
+    if U.button((cmpRef == opt[1] and '● ' or '') .. opt[2] .. '##cmp_' .. opt[1], 0, false,
+      opt[1] == 'best' and 'A szellemvonalként tárolt legjobb futásod.' or 'A pálya (pályaterv) legjobb futása a közös adattáblázatból (a pilóta saját gépének felvétele).') then cmpRef = opt[1] end
+  end
+  local run = training.series(res.trace, 1)
+  if #run < 5 then U.text('Ebben a futásban nincs elég nyomvonal-adat.', 12, U.col.dim) return end
+  local ref, refName = nil, nil
+  if cmpRef == 'best' then
+    local pts, best = training.ghost(app)
+    ref, refName = pts, pts and ('saját legjobb: ' .. U.t1(best)) or nil
+  else
+    training.fetchTop1(app)
+    local t1 = training.top1
+    if t1.state == 'ok' then ref, refName = t1.pts, string.format('TOP 1: %s – %s', t1.name, U.t1(t1.final))
+    elseif t1.state == 'loading' then U.text('Betöltés…', 12, U.col.dim) return
+    elseif t1.state == 'error' then U.text('Nem sikerült lekérni: ' .. tostring(t1.error), 12, U.col.orange) return
+    else U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim) return end
+  end
+  if not ref or #ref < 5 then U.text('Nincs mihez hasonlítani (még nincs tárolt legjobb futásod ezen a pályaterven).', 12, U.col.dim) return end
+  local rows = training.align(run, ref)
+  U.text('Zöld: ez a futás · fehér: ' .. tostring(refName), 12, U.col.text)
+  local w = math.max(300, ui.availableSpaceX() - 10)
+  plot(w, 120, rows, 'a', 'ra', 90, 'Driftszög (°)', '°')
+  plot(w, 100, rows, 'v', 'rv', math.max(60, math.ceil(((res.maxSpeed or 0) + 10) / 20) * 20), 'Sebesség (km/h)', 'km/h')
+  -- where the most was lost: the biggest angle deficit over 10 m
+  local worst, wd = nil, 0
+  for i, r in ipairs(rows) do
+    local def = (r.ra or 0) - (r.a or 0)
+    if def > wd then worst, wd = r, def end
+  end
+  if worst and wd > 5 then U.text(string.format('A legnagyobb szöghátrány: %.0f m-nél %.0f° (%.0f° a %.0f° helyett).', worst.d, wd, worst.a, worst.ra), 12, U.col.orange) end
+end
+
+R.trainingSection, R.compareSection = trainingSection, compareSection
+R.setCompareRef = function(v) cmpRef = v end
+
 function R.draw(res, meta, l, compiled, app)
   if not res then
     U.notice('nores', 'info', 'Még nincs eredmény', 'Tegyél meg egy futást START → JUDGING → FINISH között, vagy tölts be egyet a Futások fülön.')
@@ -14963,6 +15476,10 @@ function R.draw(res, meta, l, compiled, app)
       elseif k == 'stats' then
         opts.sub = string.format('%.1f s · átlag %.0f km/h', res.duration or 0, res.avgSpeed or 0)
         U.collapsible('res_stats', sec.label, opts, function() stats(res, app, l) end)
+      elseif k == 'training' and app then
+        U.collapsible('res_training', sec.label, opts, function() trainingSection(app) end)
+      elseif k == 'compare' and app then
+        U.collapsible('res_compare', sec.label, opts, function() compareSection(res, app) end)
       end
     end
   end
@@ -15957,6 +16474,7 @@ function M.run(record)
   local msg = {
     type = 'run', runId = runId, tag = tagNames[record.tag] or record.tag or (h.spectated and 'futás (néző gépén)' or 'futás'),
     driver = h.driver, car = h.car, track = h.track, layout = record.layoutName, judgedBy = h.judgedBy,
+    test = h.test, trackName = h.trackName,   -- 0.5.0: the test's number (F40), the track's name (F25)
     summary = {
       time = h.time,
       final = res and res.final, line = sp.line, angle = sp.angle, style = sp.style,
@@ -16391,6 +16909,8 @@ local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 local official = require('src/official')
 local CallUI = require('src/ui_call')
+local training = require('src/training')
+local practice = require('src/practice')
 
 local app = {
   version = APP_VERSION,
@@ -16409,6 +16929,9 @@ app.drivers = Drivers
 app.event = event
 app.official = official
 app.callUI = CallUI
+app.training = training
+app.practice = practice
+practice.init(app)
 app.trackKey = function() return storage.trackKey() end
 app.nowText = function() return storage.timestampHuman() end
 app.cfg = config.merge(app.settings.scoring)
@@ -16702,6 +17225,8 @@ local function saveRecord(rows, result, tag)
       zeroReason = result and result.zeroRun and table.concat(result.zeroReasons or {}, ', ') or nil,
       oneWheel = f.oneWheel, twoWheel = f.twoWheel, corrections = f.corrections, wallSaves = f.wallSaves, overRot = f.overRotations,
       official = pend and pend.official and official.compact(pend.official) or nil,
+      zones = result and training.zoneSummary(result) or nil, -- F31
+      test = header.test,                                      -- F40
     })
     if record.result then official.setFile(record.result, file) end
   end)
@@ -16712,6 +17237,9 @@ local function onEvent(ev, s)
     recorder:start(s.t)
     local car = app.car()
     runHeader = telemetry.header(car, { appVersion = APP_VERSION, time = storage.timestampHuman() })
+    -- F40: the test's number (Élő fül → Teszt jelölése)
+    local tag = tostring(app.settings.ui.testTag or '')
+    if tag ~= '' then runHeader.test = tag end
     if ev.restarted then status('Futás újraindult (START újra átlépve).', U.col.yellow) end
   elseif ev.type == 'runFinished' then
     local rows = recorder:stop()
@@ -16731,7 +17259,10 @@ local function onEvent(ev, s)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
     -- F08 / F29: the pilot's own screen – valid / zero (also when the points are hidden), personal best
-    if watched == 0 then CallUI.noteOwnRun(app, res) end
+    if watched == 0 then
+      CallUI.noteOwnRun(app, res)
+      training.noteOwnRun(app, res) -- F30: the best run becomes the ghost line
+    end
     local v = official.view(res)
     if watched == 0 and not platform.canSeeScores() then
       -- the points are for the judges here: only valid / zero (the number must not leak through the status line)
@@ -17208,6 +17739,9 @@ local function updateFrame(dt)
     upload.debug('error', 'verseny', errE)
   end
   if paused then return end
+  -- F35: tandem practice (measured on this PC only)
+  local okP, errP = pcall(practice.update, sim.dt)
+  if not okP then practice.stop(); status('Hiba a tandem edzésben: ' .. tostring(errP), U.col.red, 15) end
   local car = app.car()
   if not car then return end
   if app.watchedCar ~= car.index then
@@ -17318,7 +17852,14 @@ local function drawTrack()
     draw3d.drawPath(event.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
     draw3d.drawPath(event.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
   end
-  if app.drawExtra3D then app.drawExtra3D() end
+  -- F30: the own best run as a ghost line; F35: the tandem practice's last lines
+  if visibility.masterOn(app.settings) and not ed then
+    pcall(training.draw3D, app, draw3d)
+    if practice.on and practice.lastPaths and ui_.battleLines ~= false then
+      draw3d.drawPath(practice.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
+      draw3d.drawPath(practice.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
+    end
+  end
   editor.render3D()
 end
 

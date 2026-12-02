@@ -16,8 +16,11 @@ R.sections = {
   { key = 'map', label = 'Pályatérkép és zóna részletei', desc = 'Felülnézet a nyomvonallal, a zónákkal és az eseményekkel.' },
   { key = 'events', label = 'Események', desc = 'Minden jelzés időrendben.' },
   { key = 'stats', label = 'Futás adatai', desc = 'Idő, sebességek, szögek.' },
+  -- 0.5.0
+  { key = 'training', label = 'Edzés: zónák az utolsó 10 futásban', desc = 'A saját utolsó 10 futásod ezen a pályaterven, zónánként: átlag, legjobb, mennyit vesztesz átlagosan – melyik zónát érdemes gyakorolni (F31).' },
+  { key = 'compare', label = 'Összevetés grafikonon', desc = 'Ez a futás és a saját legjobbad (vagy a pálya TOP 1 futása a közös táblázatból): a szög és a sebesség a pálya mentén (F32).' },
 }
-local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false }
+local sectionDefaultOpen = { summary = true, warnings = true, zones = true, style = true, map = true, events = true, stats = false, training = false, compare = false }
 
 function R.sectionState(app)
   local ui_ = app.settings.ui
@@ -493,6 +496,95 @@ end
 
 -- res: result table; meta: {header, time, layoutName}; l: layout used (for the map); compiled optional;
 -- app optional (for the "jump to zone" actions).
+-- 0.5.0 (F31): the last 10 own runs zone by zone ------------------------------------------------------------
+local training = require('src/training')
+local function trainingSection(app)
+  local Runs = require('src/ui_runs')
+  local st = training.zoneStats(Runs.entries(), app.layout and app.layout.name or '', training.statsRuns)
+  if st.runs == 0 then
+    U.text('Még nincs saját futásod ezen a pályaterven (a 0.5.0 óta mentettek számítanak).', 12, U.col.dim)
+    return
+  end
+  U.text(string.format('%d futás alapján (a nullás kör minden zónában 0). Elöl az, ahol a legtöbbet veszted.', st.runs), 12, U.col.dim)
+  local zones = {}
+  for i, z in ipairs(st.zones) do zones[i] = z end
+  table.sort(zones, function(a, b) return a.lost > b.lost end)
+  for i, z in ipairs(zones) do
+    U.text(z.name, 13, i == 1 and U.col.orange or U.col.text, i == 1)
+    ui.sameLine(120)
+    U.text(string.format('átlag %s / %s', U.t1(z.avg), U.t1(z.max)), 12, U.col.text)
+    ui.sameLine(260)
+    U.bar(160, 6, z.max > 0 and z.avg / z.max or 0, U.scoreColor(z.max > 0 and z.avg / z.max * 100 or 0))
+    ui.sameLine(440)
+    U.text(string.format('legjobb %s · átlagosan −%s', U.t1(z.best), U.t1(z.lost)), 12, z.lost > 0.5 and U.col.orange or U.col.dim)
+  end
+  local pts, best, when = training.ghost(app)
+  if pts then
+    ui.offsetCursorY(4)
+    U.text(string.format('Szellemvonal: a legjobb futásod (%s, %s) a pályán, a szög szerint színezve (piros → zöld).', U.t1(best), tostring(when or '')), 12, U.col.dim)
+    ui.sameLine(0, 8)
+    if U.button('Törlés##ghostClear', 0, false, 'A szellemvonal (a tárolt legjobb futás) törlése ezen a pályaterven.') then training.clearGhost(app) end
+  end
+end
+
+-- F32: this run and a reference along the track ---------------------------------------------------------------
+local cmpRef = 'best'
+local function plot(w, h, rows, field, rfield, maxV, label, unit)
+  local p0 = ui.getCursor()
+  ui.drawRectFilled(p0, p0 + vec2(w, h), rgbm(1, 1, 1, 0.04), 4)
+  local n = #rows
+  local dMax = n > 0 and math.max(1, rows[n].d) or 1
+  local function pt(d, v) return p0 + vec2(d / dMax * (w - 8) + 4, h - 4 - geom.clamp(v / maxV, 0, 1) * (h - 18)) end
+  for i = 2, n do
+    local a, b = rows[i - 1], rows[i]
+    ui.drawLine(pt(a.d, a[rfield] or 0), pt(b.d, b[rfield] or 0), rgbm(1, 1, 1, 0.45), 1.5)
+    ui.drawLine(pt(a.d, a[field] or 0), pt(b.d, b[field] or 0), U.col.green, 2)
+  end
+  U.drawText(label, 12, p0 + vec2(6, 2), U.col.dim)
+  U.drawText(string.format('%d %s', maxV, unit), 11, p0 + vec2(w - 60, 2), U.col.dim)
+  ui.dummy(vec2(w, h + 4))
+end
+R.plot = plot
+
+local function compareSection(res, app)
+  U.text('Összevetés:', 12, U.col.dim)
+  for _, opt in ipairs({ { 'best', 'saját legjobb' }, { 'top', 'a pálya TOP 1 futása' } }) do
+    ui.sameLine(0, 6)
+    if U.button((cmpRef == opt[1] and '● ' or '') .. opt[2] .. '##cmp_' .. opt[1], 0, false,
+      opt[1] == 'best' and 'A szellemvonalként tárolt legjobb futásod.' or 'A pálya (pályaterv) legjobb futása a közös adattáblázatból (a pilóta saját gépének felvétele).') then cmpRef = opt[1] end
+  end
+  local run = training.series(res.trace, 1)
+  if #run < 5 then U.text('Ebben a futásban nincs elég nyomvonal-adat.', 12, U.col.dim) return end
+  local ref, refName = nil, nil
+  if cmpRef == 'best' then
+    local pts, best = training.ghost(app)
+    ref, refName = pts, pts and ('saját legjobb: ' .. U.t1(best)) or nil
+  else
+    training.fetchTop1(app)
+    local t1 = training.top1
+    if t1.state == 'ok' then ref, refName = t1.pts, string.format('TOP 1: %s – %s', t1.name, U.t1(t1.final))
+    elseif t1.state == 'loading' then U.text('Betöltés…', 12, U.col.dim) return
+    elseif t1.state == 'error' then U.text('Nem sikerült lekérni: ' .. tostring(t1.error), 12, U.col.orange) return
+    else U.text('A közös adattáblázat nem érhető el ezen a gépen.', 12, U.col.dim) return end
+  end
+  if not ref or #ref < 5 then U.text('Nincs mihez hasonlítani (még nincs tárolt legjobb futásod ezen a pályaterven).', 12, U.col.dim) return end
+  local rows = training.align(run, ref)
+  U.text('Zöld: ez a futás · fehér: ' .. tostring(refName), 12, U.col.text)
+  local w = math.max(300, ui.availableSpaceX() - 10)
+  plot(w, 120, rows, 'a', 'ra', 90, 'Driftszög (°)', '°')
+  plot(w, 100, rows, 'v', 'rv', math.max(60, math.ceil(((res.maxSpeed or 0) + 10) / 20) * 20), 'Sebesség (km/h)', 'km/h')
+  -- where the most was lost: the biggest angle deficit over 10 m
+  local worst, wd = nil, 0
+  for i, r in ipairs(rows) do
+    local def = (r.ra or 0) - (r.a or 0)
+    if def > wd then worst, wd = r, def end
+  end
+  if worst and wd > 5 then U.text(string.format('A legnagyobb szöghátrány: %.0f m-nél %.0f° (%.0f° a %.0f° helyett).', worst.d, wd, worst.a, worst.ra), 12, U.col.orange) end
+end
+
+R.trainingSection, R.compareSection = trainingSection, compareSection
+R.setCompareRef = function(v) cmpRef = v end
+
 function R.draw(res, meta, l, compiled, app)
   if not res then
     U.notice('nores', 'info', 'Még nincs eredmény', 'Tegyél meg egy futást START → JUDGING → FINISH között, vagy tölts be egyet a Futások fülön.')
@@ -541,6 +633,10 @@ function R.draw(res, meta, l, compiled, app)
       elseif k == 'stats' then
         opts.sub = string.format('%.1f s · átlag %.0f km/h', res.duration or 0, res.avgSpeed or 0)
         U.collapsible('res_stats', sec.label, opts, function() stats(res, app, l) end)
+      elseif k == 'training' and app then
+        U.collapsible('res_training', sec.label, opts, function() trainingSection(app) end)
+      elseif k == 'compare' and app then
+        U.collapsible('res_compare', sec.label, opts, function() compareSection(res, app) end)
       end
     end
   end

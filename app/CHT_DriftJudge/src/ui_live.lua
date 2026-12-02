@@ -73,6 +73,9 @@ Live.tabBlocks = {
   { key = 'faults', label = 'Hibaszámláló', desc = 'A futás hibái kategóriánként, a szabállyal együtt.' },
   { key = 'zones', label = 'Zónák eddig', desc = 'Futás közben zónánként a Line, az Angle és a pont.' },
   { key = 'controls', label = 'Futás kezelése', desc = 'Futás lezárása, elvetése, szabad felvétel.' },
+  -- 0.5.0
+  { key = 'practice', label = 'Tandem edzés', desc = 'Verseny nélkül: válaszd ki a másik autót, és minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktusokat (F35).' },
+  { key = 'testtag', label = 'Teszt jelölése', desc = 'A futások mellé a teszt száma (pl. T82) kerül – a közös táblázatban egy teszt minden futása egyben látszik (F40).' },
 }
 
 function Live.tabState(app)
@@ -385,8 +388,66 @@ blockDraw.controls = function(app, live)
   if rec then ui.textColored(string.format('Felvétel: %.0f s', app.freeRecordTime()), U.col.red) end
 end
 
+-- F35: tandem practice (src/practice.lua)
+blockDraw.practice = function(app, live)
+  local P = app.practice
+  if not P then return end
+  local lv = P.live()
+  if not P.on then
+    local cands = P.candidates()
+    if #cands == 0 then U.text('Nincs más autó a szerveren.', 12, U.col.dim) return end
+    U.text('Ki a másik autó?', 12, U.col.dim)
+    for i, c in ipairs(cands) do
+      if i > 12 then break end
+      ui.sameLine(0, 6)
+      if U.button(c.name .. ' vezet##prL' .. c.index, 0, false, 'Ő a lead, te a chase: a program a közelségedet, a szögedet és a vonaladat méri hozzá képest.') then P.start(c.index, 'chase') end
+      ui.sameLine(0, 4)
+      if U.button('én vezetek##prC' .. c.index, 0, false, 'Te vagy a lead, ' .. c.name .. ' a chase.') then P.start(c.index, 'lead') end
+    end
+    U.text('Csak ezen a gépen mér (nem megy sehova). A futás a lead START-áthaladásától számít, a FINISH után magától kezdődik a következő.', 11, U.col.dim)
+  else
+    local okN, other = pcall(ac.getDriverName, P.other)
+    U.text(string.format('Tandem edzés: %s %s', P.myRole == 'chase' and 'te követed:' or 'téged követ:', okN and tostring(other) or '?'), 14, U.col.text, true)
+    ui.sameLine(0, 12)
+    U.text(lv.state == 'running' and 'fut' or 'vár a lead START-áthaladására', 12, lv.state == 'running' and U.col.green or U.col.yellow)
+    ui.sameLine(0, 12)
+    if U.button('Leállítás##prStop', 0, false, 'A tandem edzés vége.') then P.stop() end
+    if lv.prox then
+      local d = lv.prox
+      U.text(string.format('Közelség most: %.1f m', d), 20, d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange), true)
+    end
+  end
+  for i, h in ipairs(P.history) do
+    if i > 10 then break end
+    U.wrapped(string.format('%s  %s', tostring(h.time or ''), P.text(h)), 12, h.contacts > 0 and U.col.orange or U.col.text)
+  end
+end
+
+-- F40: the test's number goes with every run (the shared data sheet shows a test's runs together)
+blockDraw.testtag = function(app, live)
+  local ui_ = app.settings.ui
+  local cur = tostring(ui_.testTag or '')
+  U.text('Teszt száma:', 12, U.col.dim)
+  ui.sameLine(100)
+  ui.setNextItemWidth(120)
+  local t = ui.inputText('##testTag', cur)
+  if type(t) == 'string' and t ~= cur then
+    ui_.testTag = t:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 24)
+    if app.saveSoon then app.saveSoon() end
+  end
+  U.tip('Pl. T82 – a következő futások mellé ez kerül (a Futások lapon a „Teszt” oszlopba). Üresen hagyva nincs jelölés.')
+  for _, q in ipairs({ 'T79', 'T80', 'T81', 'T82', 'T83' }) do
+    ui.sameLine(0, 4)
+    if U.button(q .. '##tt' .. q, 0, false, q .. ' jelölése') then ui_.testTag = q; if app.saveSoon then app.saveSoon() end end
+  end
+  ui.sameLine(0, 8)
+  if U.button('Törlés##ttClear', 0, cur == '', 'Nincs jelölés.') then ui_.testTag = ''; if app.saveSoon then app.saveSoon() end end
+  if cur ~= '' then U.text('A következő futások jelölése: ' .. cur, 12, U.col.purple, true) end
+end
+
 local blockSub = {
   gauge = 'szög, sebesség, pedálok, hajtás', faults = 'kategóriák és szabályok', zones = 'élő részpontok', controls = 'lezárás, elvetés, felvétel',
+  practice = 'közelség, szög, vonal – verseny nélkül', testtag = 'a teszt száma a futások mellé',
 }
 
 function Live.drawTab(app)
@@ -427,6 +488,13 @@ function Live.drawHud(app)
   local k = type(ui_.hudScale) == 'number' and geom.clamp(ui_.hudScale, 0.75, 1.5) or 1
   local w = math.max(160, ui.availableSpaceX())
   Live.drawWatched(app, k)
+  if (ui_.testTag or '') ~= '' then U.text('teszt: ' .. tostring(ui_.testTag), 11 * k, U.col.purple) end
+  local P = app.practice
+  if P and P.on then
+    local lv = P.live()
+    U.text(lv.prox and string.format('Tandem: %.1f m', lv.prox) or 'Tandem edzés: vár', 14 * k,
+      lv.prox and (lv.prox <= 3 and U.col.green or (lv.prox <= 4 and U.col.yellow or U.col.orange)) or U.col.dim, true)
+  end
   Live.drawDetails(app, w, false, k)
   if not visibility.masterOn(app.settings) then
     U.text('Pályarajz: KI' .. (app.hotkeyText and ('  (' .. app.hotkeyText('zones') .. ')') or ''), 12 * k, U.col.dim)

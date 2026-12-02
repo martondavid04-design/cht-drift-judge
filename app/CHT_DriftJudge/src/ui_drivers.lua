@@ -313,6 +313,16 @@ local function topPanel(app, list)
       Top.setDays(pr[1])
     end
   end
+  -- F34: only one car
+  if #(Top.cars or {}) > 1 then
+    ui.sameLine(0, 12)
+    if U.button(((Top.car or '') == '' and '● ' or '') .. 'Minden autó##drvTopCarAll', 0, false, 'Minden autó futása.') then Top.setCar('') end
+    for i, c in ipairs(Top.cars) do
+      if i > 8 then break end
+      ui.sameLine(0, 4)
+      if U.button((Top.car == c and '● ' or '') .. c .. '##drvTopCar' .. i, 0, false, 'Csak ' .. c .. ' futásai.') then Top.setCar(c) end
+    end
+  end
   ui.sameLine(0, 12)
   if U.button('Frissítés##drvTopR', 0, Top.state == 'loading', 'Újra lekéri a listát (magától percenként frissül, amíg ez a fül nyitva van).') then Top.fetch(layoutName, true) end
   ui.sameLine(0, 6)

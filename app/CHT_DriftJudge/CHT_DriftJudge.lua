@@ -36,6 +36,8 @@ local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
 local official = require('src/official')
 local CallUI = require('src/ui_call')
+local training = require('src/training')
+local practice = require('src/practice')
 
 local app = {
   version = APP_VERSION,
@@ -54,6 +56,9 @@ app.drivers = Drivers
 app.event = event
 app.official = official
 app.callUI = CallUI
+app.training = training
+app.practice = practice
+practice.init(app)
 app.trackKey = function() return storage.trackKey() end
 app.nowText = function() return storage.timestampHuman() end
 app.cfg = config.merge(app.settings.scoring)
@@ -347,6 +352,8 @@ local function saveRecord(rows, result, tag)
       zeroReason = result and result.zeroRun and table.concat(result.zeroReasons or {}, ', ') or nil,
       oneWheel = f.oneWheel, twoWheel = f.twoWheel, corrections = f.corrections, wallSaves = f.wallSaves, overRot = f.overRotations,
       official = pend and pend.official and official.compact(pend.official) or nil,
+      zones = result and training.zoneSummary(result) or nil, -- F31
+      test = header.test,                                      -- F40
     })
     if record.result then official.setFile(record.result, file) end
   end)
@@ -357,6 +364,9 @@ local function onEvent(ev, s)
     recorder:start(s.t)
     local car = app.car()
     runHeader = telemetry.header(car, { appVersion = APP_VERSION, time = storage.timestampHuman() })
+    -- F40: the test's number (Élő fül → Teszt jelölése)
+    local tag = tostring(app.settings.ui.testTag or '')
+    if tag ~= '' then runHeader.test = tag end
     if ev.restarted then status('Futás újraindult (START újra átlépve).', U.col.yellow) end
   elseif ev.type == 'runFinished' then
     local rows = recorder:stop()
@@ -376,7 +386,10 @@ local function onEvent(ev, s)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
     -- F08 / F29: the pilot's own screen – valid / zero (also when the points are hidden), personal best
-    if watched == 0 then CallUI.noteOwnRun(app, res) end
+    if watched == 0 then
+      CallUI.noteOwnRun(app, res)
+      training.noteOwnRun(app, res) -- F30: the best run becomes the ghost line
+    end
     local v = official.view(res)
     if watched == 0 and not platform.canSeeScores() then
       -- the points are for the judges here: only valid / zero (the number must not leak through the status line)
@@ -853,6 +866,9 @@ local function updateFrame(dt)
     upload.debug('error', 'verseny', errE)
   end
   if paused then return end
+  -- F35: tandem practice (measured on this PC only)
+  local okP, errP = pcall(practice.update, sim.dt)
+  if not okP then practice.stop(); status('Hiba a tandem edzésben: ' .. tostring(errP), U.col.red, 15) end
   local car = app.car()
   if not car then return end
   if app.watchedCar ~= car.index then
@@ -963,7 +979,14 @@ local function drawTrack()
     draw3d.drawPath(event.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
     draw3d.drawPath(event.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
   end
-  if app.drawExtra3D then app.drawExtra3D() end
+  -- F30: the own best run as a ghost line; F35: the tandem practice's last lines
+  if visibility.masterOn(app.settings) and not ed then
+    pcall(training.draw3D, app, draw3d)
+    if practice.on and practice.lastPaths and ui_.battleLines ~= false then
+      draw3d.drawPath(practice.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
+      draw3d.drawPath(practice.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
+    end
+  end
   editor.render3D()
 end
 
