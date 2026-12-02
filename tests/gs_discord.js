@@ -111,7 +111,7 @@ check(r === 'elküldve' && d.length === 1 && d[0].method === 'post' && d[0].url 
 check(d[0].payload && d[0].payload['files[0]'] && d[0].payload['files[0]'].getName() === 'dobogo.png', 'dobogó-kép csatolva (dobogo.png)');
 const pj = JSON.parse(d[0].payload.payload_json);
 check(pj.embeds[0].title === '🏆 TOP 5 – ' + TRACK + ' · Alap', 'cím: „🏆 TOP 5 – <pálya> · Alap”');
-check(pj.embeds[0].description.indexOf('🥇 **Béla** — **90.0** pont') === 0 && pj.embeds[0].description.indexOf('🥈 **Anna**') > 0, 'lista: 🥇 Béla 90.0, 🥈 Anna 80.0');
+check(pj.embeds[0].description.indexOf('🥇 **Béla** — **90.00** pont') === 0 && pj.embeds[0].description.indexOf('🥈 **Anna**') > 0, 'lista: 🥇 Béla 90.00, 🥈 Anna 80.00 (két tizedes, 0.5.0)');
 check(pj.embeds[0].image.url === 'attachment://dobogo.png' && pj.attachments[0].filename === 'dobogo.png', 'a kép a beágyazásban');
 check(pj.allowed_mentions && pj.allowed_mentions.parse.length === 0, 'senkit nem jelöl meg (@everyone sem)');
 const qc = requests.filter((x) => x.url.indexOf('quickchart') >= 0).pop();

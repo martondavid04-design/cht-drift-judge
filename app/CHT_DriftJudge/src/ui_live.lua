@@ -231,10 +231,31 @@ drawers.faults = function(c)
     U.text('Hibák: futás közben látszanak', 13 * c.k, U.col.dim)
   end
 end
+-- 0.5.0: on a judge's / spectator's PC the followed car's score is the pilot's own (official) one as soon
+-- as it arrives – everyone sees the same result (src/official.lua)
+local function viewOf(app, r)
+  local v = app.officialView and app.officialView(r) or nil
+  if v then return v end
+  local sp = r.split or {}
+  local f = r.faults or {}
+  return { final = r.final or 0, zero = r.zeroRun == true, reason = table.concat(r.zeroReasons or {}, ', '), line = sp.line, angle = sp.angle, style = sp.style,
+    faults = { oneWheel = f.oneWheel or 0, twoWheel = f.twoWheel or 0, corrections = f.corrections or 0, wallSaves = f.wallSaves or 0, overRot = f.overRotations or 0 },
+    source = 'own' }
+end
+Live.viewOf = viewOf
+
+local sourceMark = { official = ' ✓', waiting = ' …', missing = ' (ez a gép)' }
+
 drawers.last = function(c)
   local r = c.app.lastResult
   if r and c.live.state == 'idle' then
-    U.text(r.zeroRun and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(r.final)), 16 * c.k, r.zeroRun and U.col.red or U.col.green, true)
+    local v = viewOf(c.app, r)
+    U.text((v.zero and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(v.final))) .. (sourceMark[v.source] or ''), 16 * c.k, v.zero and U.col.red or U.col.green, true)
+    if v.source ~= 'own' then
+      U.tip(v.source == 'official' and 'Hivatalos: a pilóta saját gépének eredménye (mindenki ezt kapja).'
+        or (v.source == 'waiting' and 'Ezen a gépen mérve – a pilóta gépének eredménye pár másodpercen belül megjön, akkor az látszik.'
+        or 'Ezen a gépen mérve: a pilóta gépéről nem jött eredmény.'))
+    end
   end
 end
 -- run summary: during the run the zone points so far, after it the final score by criterion and the faults
@@ -250,21 +271,24 @@ drawers.summary = function(c)
     if live.state == 'idle' then U.text('Összesítő: futás után', 13 * k, U.col.dim) end
     return
   end
-  if r.zeroRun then
+  local v = viewOf(app, r)
+  if v.zero then
     U.text('NULLÁS KÖR', 18 * k, U.col.red, true)
-    U.text(table.concat(r.zeroReasons or {}, ', '), 12 * k, U.col.red)
+    U.text(v.reason or '', 12 * k, U.col.red)
   else
-    U.text(string.format('Pont: %s', U.t1(r.final)), 18 * k, U.col.green, true)
-    if (r.deductionTotal or 0) > 0 then U.text(string.format('levonás: −%s', U.t1(r.deductionTotal)), 12 * k, U.col.orange) end
+    U.text(string.format('Pont: %s', U.t1(v.final)), 18 * k, U.col.green, true)
+    if v.source == 'own' and (r.deductionTotal or 0) > 0 then U.text(string.format('levonás: −%s', U.t1(r.deductionTotal)), 12 * k, U.col.orange) end
   end
+  local note = app.official and app.official.note(v)
+  if note then U.text(note, 11 * k, v.source == 'official' and U.col.green or U.col.yellow) end
   local sp = r.split
   if sp then
-    local txt = string.format('Line %s/%s · Angle %s/%s', U.t1(sp.line), U.t1(sp.lineMax), U.t1(sp.angle), U.t1(sp.angleMax))
-    if (sp.styleMax or 0) > 0 then txt = txt .. string.format(' · Stílus %s/%s', U.t1(sp.style), U.t1(sp.styleMax)) end
+    local txt = string.format('Line %s/%s · Angle %s/%s', U.t1(v.line or sp.line), U.t1(sp.lineMax), U.t1(v.angle or sp.angle), U.t1(sp.angleMax))
+    if (sp.styleMax or 0) > 0 then txt = txt .. string.format(' · Stílus %s/%s', U.t1(v.style or sp.style), U.t1(sp.styleMax)) end
     U.text(txt, 13 * k, U.col.text)
   end
-  local f = r.faults or {}
-  U.text(string.format('1K %d · 2K %d · Korr %d · Fal %d · Túl %d', f.oneWheel or 0, f.twoWheel or 0, f.corrections or 0, f.wallSaves or 0, f.overRotations or 0), 12 * k, U.col.dim)
+  local f = v.faults
+  U.text(string.format('1K %d · 2K %d · Korr %d · Fal %d · Túl %d', f.oneWheel or 0, f.twoWheel or 0, f.corrections or 0, f.wallSaves or 0, f.overRot or 0), 12 * k, U.col.dim)
   U.text(string.format('%.1f s · átlag %.0f km/h · max %.0f°', r.duration or 0, r.avgSpeed or 0, r.maxAngle or 0), 12 * k, U.col.dim)
 end
 

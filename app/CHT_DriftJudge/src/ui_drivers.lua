@@ -62,6 +62,7 @@ function D.pairRuns(d)
       if best then
         used[best] = true
         r.pair = best
+        best.here = r
         r.diff = {
           final = (r.zero and 0 or num(r.final)) - (best.zero and 0 or num(best.final)),
           line = num(r.line) - num(best.line), angle = num(r.angle) - num(best.angle), style = num(r.style) - num(best.style),
@@ -249,8 +250,12 @@ local function driverRuns(app, d)
     U.text('Még nincs futása ezen a pályaterven.', 12, U.col.dim)
     return
   end
-  for i, r in ipairs(d.runs) do
-    if i > 40 then U.text(string.format('… és még %d', #d.runs - 40), 12, U.col.dim) break end
+  -- 0.5.0: one result for everyone – a run scored here that the pilot's own PC also sent is shown once, as
+  -- the official (pilot's PC) row; this PC's own measurement is in that row's Δ / tooltip
+  local shownRuns = {}
+  for _, r in ipairs(d.runs) do if not (r.source == 'local' and r.pair) then shownRuns[#shownRuns + 1] = r end end
+  for i, r in ipairs(shownRuns) do
+    if i > 40 then U.text(string.format('… és még %d', #shownRuns - 40), 12, U.col.dim) break end
     local id = d.name .. '_' .. i
     ui.textColored(string.format('%-19s', tostring(r.time or '')), U.col.dim)
     ui.sameLine(160)
@@ -264,16 +269,17 @@ local function driverRuns(app, d)
     U.text(r.zero and tostring(r.zeroReason or '') or string.format('Line %s · Angle %s · Stílus %s', U.t1(r.line), U.t1(r.angle), U.t1(r.style)), 12, U.col.dim)
     ui.sameLine(640)
     U.text(faults(r), 12, U.col.dim)
-    if r.diff then
-      local df = r.diff
+    local here = r.here
+    if here and here.diff then
+      local df = here.diff
       local big = math.abs(df.final) >= 1 or df.zero
       ui.sameLine(760)
-      U.text(df.zero and 'Δ nullás csak az egyiken' or string.format('Δ %+.1f', df.final), 12, big and U.col.orange or U.col.dim, big)
+      U.text(df.zero and 'Δ nullás csak az egyiken' or string.format('Δ %+.2f', df.final), 12, big and U.col.orange or U.col.dim, big)
       if ui.itemHovered() then
-        local lines = { string.format('Ugyanez a futás a pilóta gépén: %s (%s)', scoreStr(app, r.pair), tostring(r.pair.time or '')),
-          string.format('Eltérés ezen a gépen: Line %+.1f · Angle %+.1f · Stílus %+.1f', df.line, df.angle, df.style) }
+        local lines = { string.format('Ezen a gépen mérve (a kamerával követve): %s', here.zero and 'NULLÁS' or U.t1(num(here.final))),
+          string.format('Eltérés ezen a gépen: Line %+.2f · Angle %+.2f · Stílus %+.2f', df.line, df.angle, df.style) }
         if df.oneWheel ~= 0 or df.twoWheel ~= 0 then lines[#lines + 1] = string.format('Pályaelhagyás: egykerekes %+d, kétkerekes %+d', df.oneWheel, df.twoWheel) end
-        lines[#lines + 1] = 'A hivatalos a pilóta gépének eredménye (a rangsor is azt használja). Távoli autónál a kerekek helye és a felület becsült, ezért kis eltérés várható; nagyobbnál a futás felvétele a táblázatban van.'
+        lines[#lines + 1] = 'Mindenki ugyanazt az eredményt kapja: a hivatalos a pilóta gépéé (a rangsor, a HUD és a közvetítés is azt mutatja). Távoli autónál a kerekek helye és a felület becsült, ezért kis eltérés várható; nagyobbnál a futás felvétele a táblázatban van.'
         ui.setTooltip(table.concat(lines, '\n'))
       end
     end
@@ -283,9 +289,10 @@ local function driverRuns(app, d)
     ui.sameLine(900)
     local v, ch = U.numberBox('dd_' .. id, num(ded.amount), 0, 100, '%.1f', 56, 'Bírói levonás pontban erre a futásra (0–100).', 0, 100)
     if ch and app.setDeduction then app.setDeduction(key, v, ded.note) end
-    if r.source == 'local' and r.file then
+    local file = (r.source == 'local' and r.file) or (here and here.file)
+    if file then
       ui.sameLine()
-      if U.button('Megnyitás##do_' .. id, 90, false, 'A futás részletei az Eredmény fülön (zónák, pályatérkép, stílus).') then app.openRun(r.file, false) end
+      if U.button('Megnyitás##do_' .. id, 90, false, 'A futás részletei az Eredmény fülön (zónák, pályatérkép, stílus – ezen a gépen mérve).') then app.openRun(file, false) end
     end
   end
 end
@@ -324,9 +331,9 @@ local function topPanel(app, list)
       ui.text(e.name)
       if connected[e.name] then ui.sameLine(); ui.textColored('●', U.col.green); U.tip('Most fent van a szerveren.') end
       ui.sameLine(250)
-      ui.textColored(string.format('%.1f', e.final), U.col.green)
+      ui.textColored(U.t1(e.final), U.col.green)
       ui.sameLine(310)
-      U.text(string.format('Line %.1f · Angle %.1f · Stílus %.1f', e.line, e.angle, e.style), 12, U.col.dim)
+      U.text(string.format('Line %s · Angle %s · Stílus %s', U.t1(e.line), U.t1(e.angle), U.t1(e.style)), 12, U.col.dim)
       ui.sameLine(530)
       U.text(e.time .. (e.car ~= '' and ('  ·  ' .. e.car) or ''), 12, U.col.dim)
       if ui.itemHovered() then

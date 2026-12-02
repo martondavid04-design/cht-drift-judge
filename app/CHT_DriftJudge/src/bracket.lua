@@ -335,7 +335,7 @@ function B.standingsText(title, list)
     else
       local pos = e.place and (medal[e.place] and (medal[e.place] .. ' ' .. e.place .. '.') or (e.place .. '.')) or ((e.range or '?') .. '.')
       lines[#lines + 1] = string.format('%s %s – %s%s', pos, e.name, e.stage,
-        (e.quali and e.stage ~= 'Kvalifikáció') and string.format(' (kvali %d.)', e.quali) or (e.best and string.format(' (%.1f)', e.best) or ''))
+        (e.quali and e.stage ~= 'Kvalifikáció') and string.format(' (kvali %d.)', e.quali) or (e.best and string.format(' (%.2f)', e.best) or ''))
     end
   end
   return table.concat(lines, '\n')

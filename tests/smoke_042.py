@@ -355,8 +355,8 @@ def top_list():
     check(Top.state == 'error' and 'valami' in str(Top.error), 'hibás válasz → „Nem sikerült lekérni: valami”')
     Top.fetch('Teszt', True)
     txt = Top.text('Teszt')
-    check(txt.startswith('TOP 5 – trackwood_pro_reverse_2026 / Teszt (Összes)') and '1. Pilóta 1 – 91.4 (Line 58.5 / Angle 15.5 / Stílus 17.4)' in txt,
-          'másolható szöveg: „1. Pilóta 1 – 91.4 (Line 58.5 / Angle 15.5 / Stílus 17.4) …”')
+    check(txt.startswith('TOP 5 – trackwood_pro_reverse_2026 / Teszt (Összes)') and '1. Pilóta 1 – 91.39 (Line 58.45 / Angle 15.54 / Stílus 17.39)' in txt,
+          'másolható szöveg (két tizedes, 0.5.0): „1. Pilóta 1 – 91.39 (Line 58.45 / Angle 15.54 / Stílus 17.39) …”')
     # the Versenyzők tab draws it (and copies it)
     stub.uiPress['drvTopC'] = True
     err = None

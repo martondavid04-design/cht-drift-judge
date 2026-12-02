@@ -510,7 +510,7 @@ function dcHash_(v) {
 // Discord markdown: a név ne formázzon (csillag, aláhúzás, …), és ne törje meg a kódblokkot
 function dcEsc_(v) { return String(v === undefined || v === null ? '' : v).replace(/([\\*_~`|>#\[\]()])/g, '\\$1').slice(0, 64); }
 function dcPlain_(v) { return String(v === undefined || v === null ? '' : v).replace(/`/g, "'").slice(0, 40); }
-function dcNum_(v) { const n = Number(v); return isFinite(n) ? n.toFixed(1) : '–'; }
+function dcNum_(v) { const n = Number(v); return isFinite(n) ? n.toFixed(2) : '–'; }
 function dcTrack_(t) { return String(t || '').replace(/__/g, ' / '); }
 function dcShortTime_(t) { return String(t || '').replace(/:\d\d$/, ''); }
 

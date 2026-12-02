@@ -1103,9 +1103,9 @@ function E.qualiText()
   local lines = { 'Hely\tPilóta\tLegjobb\tMásodik\tLine\tAngle\tStílus\tFutás\tÁllapot' }
   for _, e in ipairs(E.qualiTable()) do
     local b = e.best or {}
-    local function sc(r) if not r then return '' end if r.zero then return '0' end return string.format('%.1f', tonumber(r.final) or 0) end
+    local function sc(r) if not r then return '' end if r.zero then return '0' end return string.format('%.2f', tonumber(r.final) or 0) end
     lines[#lines + 1] = table.concat({ e.place and tostring(e.place) or '', e.name, sc(e.best), sc(e.second),
-      b.line and string.format('%.1f', b.line) or '', b.angle and string.format('%.1f', b.angle) or '', b.style and string.format('%.1f', b.style) or '',
+      b.line and string.format('%.2f', b.line) or '', b.angle and string.format('%.2f', b.angle) or '', b.style and string.format('%.2f', b.style) or '',
       tostring(e.runs or 0), e.status == 'ok' and '' or (e.why or e.status) }, '\t')
   end
   return table.concat(lines, '\n')

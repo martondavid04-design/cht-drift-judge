@@ -32,10 +32,17 @@ U.fontBold = 'Segoe UI;Weight=Bold'
 U.fontNormal = 'Segoe UI'
 
 -- FullSend-style number display: truncated to tenths.
+-- Scores (0.5.0): the real value with two decimals, the same everywhere (HUD, Eredmény, Versenyzők, TOP,
+-- közvetítés, Discord). Until 0.4.3 they were cut to tenths (FullSend style) – the client asked for the
+-- real value: „ne kerekítse, csak a valósat írja”.
 function U.t1(v)
   if type(v) ~= 'number' then return '–' end
-  return string.format('%.1f', geom.truncate1(v))
+  if v ~= v then return '–' end
+  local s = string.format('%.2f', v)
+  if s == '-0.00' then s = '0.00' end
+  return s
 end
+U.score = U.t1
 
 function U.scoreColor(v)
   if v >= 85 then return U.col.green end

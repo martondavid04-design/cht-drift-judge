@@ -97,7 +97,7 @@ end
 function T.text(layout)
   local out = { string.format('TOP %d – %s%s (%s)', T.n, T.track(), (layout and layout ~= '') and (' / ' .. layout) or '', T.periodName(T.days)) }
   for i, e in ipairs(T.list or {}) do
-    out[#out + 1] = string.format('%d. %s – %.1f (Line %.1f / Angle %.1f / Stílus %.1f) – %s%s', i, e.name, e.final, e.line, e.angle,
+    out[#out + 1] = string.format('%d. %s – %.2f (Line %.2f / Angle %.2f / Stílus %.2f) – %s%s', i, e.name, e.final, e.line, e.angle,
       e.style, e.time, e.car ~= '' and (' – ' .. e.car) or '')
   end
   return table.concat(out, '\n')

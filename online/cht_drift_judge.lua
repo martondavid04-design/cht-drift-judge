@@ -357,7 +357,7 @@ function B.standingsText(title, list)
     else
       local pos = e.place and (medal[e.place] and (medal[e.place] .. ' ' .. e.place .. '.') or (e.place .. '.')) or ((e.range or '?') .. '.')
       lines[#lines + 1] = string.format('%s %s – %s%s', pos, e.name, e.stage,
-        (e.quali and e.stage ~= 'Kvalifikáció') and string.format(' (kvali %d.)', e.quali) or (e.best and string.format(' (%.1f)', e.best) or ''))
+        (e.quali and e.stage ~= 'Kvalifikáció') and string.format(' (kvali %d.)', e.quali) or (e.best and string.format(' (%.2f)', e.best) or ''))
     end
   end
   return table.concat(lines, '\n')
@@ -4233,9 +4233,9 @@ function E.qualiText()
   local lines = { 'Hely\tPilóta\tLegjobb\tMásodik\tLine\tAngle\tStílus\tFutás\tÁllapot' }
   for _, e in ipairs(E.qualiTable()) do
     local b = e.best or {}
-    local function sc(r) if not r then return '' end if r.zero then return '0' end return string.format('%.1f', tonumber(r.final) or 0) end
+    local function sc(r) if not r then return '' end if r.zero then return '0' end return string.format('%.2f', tonumber(r.final) or 0) end
     lines[#lines + 1] = table.concat({ e.place and tostring(e.place) or '', e.name, sc(e.best), sc(e.second),
-      b.line and string.format('%.1f', b.line) or '', b.angle and string.format('%.1f', b.angle) or '', b.style and string.format('%.1f', b.style) or '',
+      b.line and string.format('%.2f', b.line) or '', b.angle and string.format('%.2f', b.angle) or '', b.style and string.format('%.2f', b.style) or '',
       tostring(e.runs or 0), e.status == 'ok' and '' or (e.why or e.status) }, '\t')
   end
   return table.concat(lines, '\n')
@@ -5321,6 +5321,139 @@ function N.installedAppVersion()
 end
 
 return N
+end
+
+__modules['src/official'] = function(...)
+-- CHT Drift Judge – one result for everyone (0.5.0).
+--
+-- The official score of a run is the one the pilot's own PC measured (every frame, the real wheel contact
+-- points) and sent to everyone on the server (src/netsync.lua). A judge's / spectator's PC scores the
+-- followed car too (it needs the live data for the HUD), but as soon as the pilot's result arrives – a few
+-- seconds after the run – that is what this PC shows everywhere: HUD, Eredmény tab, Versenyzők tab,
+-- broadcast. Until then the score of this PC is shown, marked „vár a pilóta eredményére”; if nothing comes
+-- within O.window seconds (the pilot's program does not send, or messaging is off), this PC's score stays,
+-- marked „a pilóta gépéről nem jött eredmény”.
+--
+-- Pairing: same car (the sender's index on this PC = the followed car's index), finished within O.window
+-- seconds of each other, either order (the pilot's PC usually finishes a little earlier).
+
+local O = {}
+O.window = 20
+O.clockFn = nil
+local function clock() return (O.clockFn or os.clock)() end
+
+local byRes = setmetatable({}, { __mode = 'k' })   -- result table of this PC → pending entry
+O.pending = {}                                       -- newest last
+O.recent = {}                                        -- pilot results received: { e, at, used }
+O.onPaired = nil                                     -- set by the app: function(p, why) – 'pair' | 'file'
+
+local function trim(t, n) while #t > n do table.remove(t, 1) end end
+local function num(v) return tonumber(v) or 0 end
+
+local function sameCar(p, e)
+  if p.carIndex ~= nil and e.carIndex ~= nil and p.carIndex == e.carIndex then return true end
+  return p.driver ~= nil and p.driver ~= '' and p.driver == e.driver
+end
+
+local function pair(p, r)
+  p.official = r.e
+  r.used = true
+  if O.onPaired then pcall(O.onPaired, p, 'pair') end
+end
+
+-- A run of the followed (remote) car finished on this PC.
+function O.noteLocal(res, carIndex, driver)
+  if type(res) ~= 'table' or (carIndex or 0) == 0 then return nil end
+  local p = { res = res, carIndex = carIndex, driver = driver, at = clock() }
+  local best, bd = nil, O.window + 1
+  for _, r in ipairs(O.recent) do
+    if not r.used and sameCar(p, r.e) and math.abs(r.at - p.at) < bd then best, bd = r, math.abs(r.at - p.at) end
+  end
+  if best then pair(p, best) end
+  O.pending[#O.pending + 1] = p
+  trim(O.pending, 40)
+  byRes[res] = p
+  return p
+end
+
+-- A pilot's result arrived (netsync).
+function O.onPilot(e)
+  if type(e) ~= 'table' or e.carIndex == 0 then return end
+  local r = { e = e, at = clock() }
+  O.recent[#O.recent + 1] = r
+  trim(O.recent, 60)
+  local best, bd = nil, O.window + 1
+  for _, p in ipairs(O.pending) do
+    if not p.official and sameCar(p, e) and math.abs(r.at - p.at) < bd then best, bd = p, math.abs(r.at - p.at) end
+  end
+  if best then pair(best, r) end
+end
+
+-- The saved file of a pending result (the run index can keep the official score).
+function O.setFile(res, file)
+  local p = res and byRes[res]
+  if not p then return end
+  p.file = file
+  if p.official and O.onPaired then pcall(O.onPaired, p, 'file') end
+end
+
+function O.entryOf(res) return res and byRes[res] or nil end
+
+-- The official part of a pilot's message as a plain table (for the run index).
+function O.compact(e)
+  if not e then return nil end
+  return { final = num(e.final), line = num(e.line), angle = num(e.angle), style = num(e.style), zero = e.zero == true,
+    zeroReason = e.zeroReason ~= '' and e.zeroReason or nil, oneWheel = num(e.oneWheel), twoWheel = num(e.twoWheel),
+    corrections = num(e.corrections), wallSaves = num(e.wallSaves), overRot = num(e.overRot) }
+end
+
+-- What to show for a result of this PC:
+--   { final, zero, reason, line, angle, style, faults = {oneWheel, twoWheel, corrections, wallSaves, overRot},
+--     source = 'own' | 'official' | 'waiting' | 'missing', localFinal, localZero, diff }
+-- `stored` (optional): the official part saved in the run index (a run opened from its file later).
+function O.view(res, stored)
+  if type(res) ~= 'table' then return nil end
+  local sp = res.split or {}
+  local f = res.faults or {}
+  local v = {
+    final = res.final or 0, zero = res.zeroRun == true, reason = table.concat(res.zeroReasons or {}, ', '),
+    line = sp.line, angle = sp.angle, style = sp.style,
+    faults = { oneWheel = f.oneWheel or 0, twoWheel = f.twoWheel or 0, corrections = f.corrections or 0, wallSaves = f.wallSaves or 0, overRot = f.overRotations or 0 },
+    source = 'own', localFinal = res.final or 0, localZero = res.zeroRun == true,
+  }
+  local p = byRes[res]
+  local off = (p and p.official) and O.compact(p.official) or stored
+  if not p and not stored then return v end
+  if off then
+    v.source = 'official'
+    v.final, v.zero, v.reason = num(off.final), off.zero == true, tostring(off.zeroReason or '')
+    v.line, v.angle, v.style = off.line, off.angle, off.style
+    v.faults = { oneWheel = num(off.oneWheel), twoWheel = num(off.twoWheel), corrections = num(off.corrections), wallSaves = num(off.wallSaves), overRot = num(off.overRot) }
+    v.diff = (v.localZero and 0 or v.localFinal) - (v.zero and 0 or v.final)
+    return v
+  end
+  if p then v.source = (clock() - p.at <= O.window) and 'waiting' or 'missing' end
+  return v
+end
+
+-- One short line about where the shown score comes from (nil for the PC's own runs).
+function O.note(v)
+  if not v or v.source == 'own' then return nil end
+  if v.source == 'official' then
+    if math.abs(v.diff or 0) < 0.005 and v.localZero == v.zero then return 'hivatalos (a pilóta gépe) – ez a gép ugyanígy mérte' end
+    if v.localZero ~= v.zero then return string.format('hivatalos (a pilóta gépe) – ez a gép %s mérte', v.localZero and 'nullásnak' or ('nem nullásnak: ' .. string.format('%.2f', v.localFinal))) end
+    return string.format('hivatalos (a pilóta gépe) – ez a gép: %.2f (%+.2f)', v.localFinal, v.diff or 0)
+  end
+  if v.source == 'waiting' then return 'ez a gép mérte – vár a pilóta gépének eredményére' end
+  return 'ez a gép mérte – a pilóta gépéről nem jött eredmény'
+end
+
+function O.reset()
+  O.pending, O.recent = {}, {}
+  byRes = setmetatable({}, { __mode = 'k' })
+end
+
+return O
 end
 
 __modules['src/paintcapture'] = function(...)
@@ -10656,7 +10789,7 @@ end
 function T.text(layout)
   local out = { string.format('TOP %d – %s%s (%s)', T.n, T.track(), (layout and layout ~= '') and (' / ' .. layout) or '', T.periodName(T.days)) }
   for i, e in ipairs(T.list or {}) do
-    out[#out + 1] = string.format('%d. %s – %.1f (Line %.1f / Angle %.1f / Stílus %.1f) – %s%s', i, e.name, e.final, e.line, e.angle,
+    out[#out + 1] = string.format('%d. %s – %.2f (Line %.2f / Angle %.2f / Stílus %.2f) – %s%s', i, e.name, e.final, e.line, e.angle,
       e.style, e.time, e.car ~= '' and (' – ' .. e.car) or '')
   end
   return table.concat(out, '\n')
@@ -11118,10 +11251,17 @@ U.fontBold = 'Segoe UI;Weight=Bold'
 U.fontNormal = 'Segoe UI'
 
 -- FullSend-style number display: truncated to tenths.
+-- Scores (0.5.0): the real value with two decimals, the same everywhere (HUD, Eredmény, Versenyzők, TOP,
+-- közvetítés, Discord). Until 0.4.3 they were cut to tenths (FullSend style) – the client asked for the
+-- real value: „ne kerekítse, csak a valósat írja”.
 function U.t1(v)
   if type(v) ~= 'number' then return '–' end
-  return string.format('%.1f', geom.truncate1(v))
+  if v ~= v then return '–' end
+  local s = string.format('%.2f', v)
+  if s == '-0.00' then s = '0.00' end
+  return s
 end
+U.score = U.t1
 
 function U.scoreColor(v)
   if v >= 85 then return U.col.green end
@@ -11606,6 +11746,7 @@ function D.pairRuns(d)
       if best then
         used[best] = true
         r.pair = best
+        best.here = r
         r.diff = {
           final = (r.zero and 0 or num(r.final)) - (best.zero and 0 or num(best.final)),
           line = num(r.line) - num(best.line), angle = num(r.angle) - num(best.angle), style = num(r.style) - num(best.style),
@@ -11793,8 +11934,12 @@ local function driverRuns(app, d)
     U.text('Még nincs futása ezen a pályaterven.', 12, U.col.dim)
     return
   end
-  for i, r in ipairs(d.runs) do
-    if i > 40 then U.text(string.format('… és még %d', #d.runs - 40), 12, U.col.dim) break end
+  -- 0.5.0: one result for everyone – a run scored here that the pilot's own PC also sent is shown once, as
+  -- the official (pilot's PC) row; this PC's own measurement is in that row's Δ / tooltip
+  local shownRuns = {}
+  for _, r in ipairs(d.runs) do if not (r.source == 'local' and r.pair) then shownRuns[#shownRuns + 1] = r end end
+  for i, r in ipairs(shownRuns) do
+    if i > 40 then U.text(string.format('… és még %d', #shownRuns - 40), 12, U.col.dim) break end
     local id = d.name .. '_' .. i
     ui.textColored(string.format('%-19s', tostring(r.time or '')), U.col.dim)
     ui.sameLine(160)
@@ -11808,16 +11953,17 @@ local function driverRuns(app, d)
     U.text(r.zero and tostring(r.zeroReason or '') or string.format('Line %s · Angle %s · Stílus %s', U.t1(r.line), U.t1(r.angle), U.t1(r.style)), 12, U.col.dim)
     ui.sameLine(640)
     U.text(faults(r), 12, U.col.dim)
-    if r.diff then
-      local df = r.diff
+    local here = r.here
+    if here and here.diff then
+      local df = here.diff
       local big = math.abs(df.final) >= 1 or df.zero
       ui.sameLine(760)
-      U.text(df.zero and 'Δ nullás csak az egyiken' or string.format('Δ %+.1f', df.final), 12, big and U.col.orange or U.col.dim, big)
+      U.text(df.zero and 'Δ nullás csak az egyiken' or string.format('Δ %+.2f', df.final), 12, big and U.col.orange or U.col.dim, big)
       if ui.itemHovered() then
-        local lines = { string.format('Ugyanez a futás a pilóta gépén: %s (%s)', scoreStr(app, r.pair), tostring(r.pair.time or '')),
-          string.format('Eltérés ezen a gépen: Line %+.1f · Angle %+.1f · Stílus %+.1f', df.line, df.angle, df.style) }
+        local lines = { string.format('Ezen a gépen mérve (a kamerával követve): %s', here.zero and 'NULLÁS' or U.t1(num(here.final))),
+          string.format('Eltérés ezen a gépen: Line %+.2f · Angle %+.2f · Stílus %+.2f', df.line, df.angle, df.style) }
         if df.oneWheel ~= 0 or df.twoWheel ~= 0 then lines[#lines + 1] = string.format('Pályaelhagyás: egykerekes %+d, kétkerekes %+d', df.oneWheel, df.twoWheel) end
-        lines[#lines + 1] = 'A hivatalos a pilóta gépének eredménye (a rangsor is azt használja). Távoli autónál a kerekek helye és a felület becsült, ezért kis eltérés várható; nagyobbnál a futás felvétele a táblázatban van.'
+        lines[#lines + 1] = 'Mindenki ugyanazt az eredményt kapja: a hivatalos a pilóta gépéé (a rangsor, a HUD és a közvetítés is azt mutatja). Távoli autónál a kerekek helye és a felület becsült, ezért kis eltérés várható; nagyobbnál a futás felvétele a táblázatban van.'
         ui.setTooltip(table.concat(lines, '\n'))
       end
     end
@@ -11827,9 +11973,10 @@ local function driverRuns(app, d)
     ui.sameLine(900)
     local v, ch = U.numberBox('dd_' .. id, num(ded.amount), 0, 100, '%.1f', 56, 'Bírói levonás pontban erre a futásra (0–100).', 0, 100)
     if ch and app.setDeduction then app.setDeduction(key, v, ded.note) end
-    if r.source == 'local' and r.file then
+    local file = (r.source == 'local' and r.file) or (here and here.file)
+    if file then
       ui.sameLine()
-      if U.button('Megnyitás##do_' .. id, 90, false, 'A futás részletei az Eredmény fülön (zónák, pályatérkép, stílus).') then app.openRun(r.file, false) end
+      if U.button('Megnyitás##do_' .. id, 90, false, 'A futás részletei az Eredmény fülön (zónák, pályatérkép, stílus – ezen a gépen mérve).') then app.openRun(file, false) end
     end
   end
 end
@@ -11868,9 +12015,9 @@ local function topPanel(app, list)
       ui.text(e.name)
       if connected[e.name] then ui.sameLine(); ui.textColored('●', U.col.green); U.tip('Most fent van a szerveren.') end
       ui.sameLine(250)
-      ui.textColored(string.format('%.1f', e.final), U.col.green)
+      ui.textColored(U.t1(e.final), U.col.green)
       ui.sameLine(310)
-      U.text(string.format('Line %.1f · Angle %.1f · Stílus %.1f', e.line, e.angle, e.style), 12, U.col.dim)
+      U.text(string.format('Line %s · Angle %s · Stílus %s', U.t1(e.line), U.t1(e.angle), U.t1(e.style)), 12, U.col.dim)
       ui.sameLine(530)
       U.text(e.time .. (e.car ~= '' and ('  ·  ' .. e.car) or ''), 12, U.col.dim)
       if ui.itemHovered() then
@@ -12912,10 +13059,31 @@ drawers.faults = function(c)
     U.text('Hibák: futás közben látszanak', 13 * c.k, U.col.dim)
   end
 end
+-- 0.5.0: on a judge's / spectator's PC the followed car's score is the pilot's own (official) one as soon
+-- as it arrives – everyone sees the same result (src/official.lua)
+local function viewOf(app, r)
+  local v = app.officialView and app.officialView(r) or nil
+  if v then return v end
+  local sp = r.split or {}
+  local f = r.faults or {}
+  return { final = r.final or 0, zero = r.zeroRun == true, reason = table.concat(r.zeroReasons or {}, ', '), line = sp.line, angle = sp.angle, style = sp.style,
+    faults = { oneWheel = f.oneWheel or 0, twoWheel = f.twoWheel or 0, corrections = f.corrections or 0, wallSaves = f.wallSaves or 0, overRot = f.overRotations or 0 },
+    source = 'own' }
+end
+Live.viewOf = viewOf
+
+local sourceMark = { official = ' ✓', waiting = ' …', missing = ' (ez a gép)' }
+
 drawers.last = function(c)
   local r = c.app.lastResult
   if r and c.live.state == 'idle' then
-    U.text(r.zeroRun and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(r.final)), 16 * c.k, r.zeroRun and U.col.red or U.col.green, true)
+    local v = viewOf(c.app, r)
+    U.text((v.zero and 'Utolsó: NULLÁS' or ('Utolsó: ' .. U.t1(v.final))) .. (sourceMark[v.source] or ''), 16 * c.k, v.zero and U.col.red or U.col.green, true)
+    if v.source ~= 'own' then
+      U.tip(v.source == 'official' and 'Hivatalos: a pilóta saját gépének eredménye (mindenki ezt kapja).'
+        or (v.source == 'waiting' and 'Ezen a gépen mérve – a pilóta gépének eredménye pár másodpercen belül megjön, akkor az látszik.'
+        or 'Ezen a gépen mérve: a pilóta gépéről nem jött eredmény.'))
+    end
   end
 end
 -- run summary: during the run the zone points so far, after it the final score by criterion and the faults
@@ -12931,21 +13099,24 @@ drawers.summary = function(c)
     if live.state == 'idle' then U.text('Összesítő: futás után', 13 * k, U.col.dim) end
     return
   end
-  if r.zeroRun then
+  local v = viewOf(app, r)
+  if v.zero then
     U.text('NULLÁS KÖR', 18 * k, U.col.red, true)
-    U.text(table.concat(r.zeroReasons or {}, ', '), 12 * k, U.col.red)
+    U.text(v.reason or '', 12 * k, U.col.red)
   else
-    U.text(string.format('Pont: %s', U.t1(r.final)), 18 * k, U.col.green, true)
-    if (r.deductionTotal or 0) > 0 then U.text(string.format('levonás: −%s', U.t1(r.deductionTotal)), 12 * k, U.col.orange) end
+    U.text(string.format('Pont: %s', U.t1(v.final)), 18 * k, U.col.green, true)
+    if v.source == 'own' and (r.deductionTotal or 0) > 0 then U.text(string.format('levonás: −%s', U.t1(r.deductionTotal)), 12 * k, U.col.orange) end
   end
+  local note = app.official and app.official.note(v)
+  if note then U.text(note, 11 * k, v.source == 'official' and U.col.green or U.col.yellow) end
   local sp = r.split
   if sp then
-    local txt = string.format('Line %s/%s · Angle %s/%s', U.t1(sp.line), U.t1(sp.lineMax), U.t1(sp.angle), U.t1(sp.angleMax))
-    if (sp.styleMax or 0) > 0 then txt = txt .. string.format(' · Stílus %s/%s', U.t1(sp.style), U.t1(sp.styleMax)) end
+    local txt = string.format('Line %s/%s · Angle %s/%s', U.t1(v.line or sp.line), U.t1(sp.lineMax), U.t1(v.angle or sp.angle), U.t1(sp.angleMax))
+    if (sp.styleMax or 0) > 0 then txt = txt .. string.format(' · Stílus %s/%s', U.t1(v.style or sp.style), U.t1(sp.styleMax)) end
     U.text(txt, 13 * k, U.col.text)
   end
-  local f = r.faults or {}
-  U.text(string.format('1K %d · 2K %d · Korr %d · Fal %d · Túl %d', f.oneWheel or 0, f.twoWheel or 0, f.corrections or 0, f.wallSaves or 0, f.overRotations or 0), 12 * k, U.col.dim)
+  local f = v.faults
+  U.text(string.format('1K %d · 2K %d · Korr %d · Fal %d · Túl %d', f.oneWheel or 0, f.twoWheel or 0, f.corrections or 0, f.wallSaves or 0, f.overRot or 0), 12 * k, U.col.dim)
   U.text(string.format('%.1f s · átlag %.0f km/h · max %.0f°', r.duration or 0, r.avgSpeed or 0, r.maxAngle or 0), 12 * k, U.col.dim)
 end
 
@@ -13183,11 +13354,30 @@ local function cards(res, meta, app)
   local offTxt = string.format('%d / %d', f.oneWheel or 0, f.twoWheel or 0)
   U.card('##c3', w, h, 'Pályaelhagyás (1 kerék / 2+ kerék)', offTxt, ((f.oneWheel or 0) + (f.twoWheel or 0)) > 0 and U.col.red or U.col.text)
   ui.sameLine(0, gap)
-  if res.zeroRun then
-    U.card('##c4', w, h, 'Végső pontszám', 'NULLÁS KÖR', U.col.red, true, table.concat(res.zeroReasons or {}, ', '))
+  -- 0.5.0: the followed car's run on a judge's PC shows the pilot's own (official) result once it arrived
+  local v = app and app.officialView and app.officialView(res) or nil
+  local official = v and v.source == 'official'
+  if (official and v.zero) or (not official and res.zeroRun) then
+    U.card('##c4', w, h, official and 'Végső pontszám (hivatalos)' or 'Végső pontszám', 'NULLÁS KÖR', U.col.red, true,
+      official and v.reason or table.concat(res.zeroReasons or {}, ', '))
+  elseif official then
+    U.card('##c4', w, h, 'Végső pontszám (hivatalos)', U.t1(v.final), U.col.green, true, 'a pilóta gépének eredménye')
   else
     U.card('##c4', w, h, 'Végső pontszám', U.t1(res.final), U.col.green, true,
       (res.deductionTotal or 0) > 0 and string.format('levonás: −%s', U.t1(res.deductionTotal)) or nil)
+  end
+  local note = v and app.official and app.official.note(v)
+  if note then
+    ui.offsetCursorY(2)
+    U.text(note, 13, official and U.col.green or U.col.yellow, official)
+    if official then
+      U.tip('Mindenki ugyanazt az eredményt kapja: a hivatalos pont a pilóta saját gépéé (minden képkockával, a valódi kerékhelyekkel mér). Az alábbi részletek (zónák, stílus, térkép) ezen a gépen mérve – a távoli autó kevesebb adatából, ezért kicsit eltérhetnek.')
+    else
+      U.tip('A pilóta saját programja a futás végén elküldi az eredményét mindenkinek; amint megérkezik, ez a gép is azt mutatja (HUD, Eredmény, Versenyzők, közvetítés).')
+    end
+    if official then
+      U.text(string.format('Hivatalos részpontok: Line %s · Angle %s · Stílus %s', U.t1(v.line), U.t1(v.angle), U.t1(v.style)), 12, U.col.dim)
+    end
   end
   -- points by criterion (Drift Masters 2025: Line 60, Angle 20, Style 20)
   local sp = res.split
@@ -13204,7 +13394,7 @@ local function cards(res, meta, app)
       ui.endGroup()
     end
   end
-  U.text('Az értékek tizedre levágva jelennek meg; az összegek teljes pontossággal számolnak.', 12, U.col.dim)
+  U.text('A pontok két tizedesjeggyel, a valós értékkel látszanak (mindenhol ugyanígy: HUD, Versenyzők, TOP, Discord).', 12, U.col.dim)
 
   -- secondary fault pills
   local pills = {}
@@ -13249,10 +13439,13 @@ function R.judgeDeduction(res, meta, app)
   local F = ui.InputTextFlags
   local nt, nch = ui.inputText('Megjegyzés (pl. korrekció az OZ 2-ben)##dedNote_' .. meta.file, note, bit.bor(F.Placeholder or 0))
   if nch and nt ~= nil and nt ~= note then app.setDeduction(meta.file, amount, nt) end
-  if res.zeroRun then
+  local v = app.officialView and app.officialView(res) or nil
+  local base, zero = res.final or 0, res.zeroRun
+  if v and v.source == 'official' then base, zero = v.final, v.zero end
+  if zero then
     U.text('Nullás kör: a levonás nem változtat rajta.', 12, U.col.dim)
   elseif amount > 0 then
-    U.text(string.format('Végső a bírói levonás után: %s pont (program: %s, levonás: −%s)', U.t1(math.max(0, (res.final or 0) - amount)), U.t1(res.final), U.t1(amount)), 15, U.col.green, true)
+    U.text(string.format('Végső a bírói levonás után: %s pont (program: %s, levonás: −%s)', U.t1(math.max(0, base - amount)), U.t1(base), U.t1(amount)), 15, U.col.green, true)
   end
 end
 
@@ -13680,6 +13873,19 @@ function M.addToIndex(entry)
   runsCache = nil
 end
 
+-- 0.5.0: the official (pilot's own PC) result of a followed car's run, once it arrived (src/official.lua)
+function M.setOfficial(file, off)
+  if not file or not off then return end
+  local dir = storage.runsDir()
+  local idx = storage.readJSON(dir .. '/index.json')
+  if type(idx) ~= 'table' then return end
+  for _, e in ipairs(idx) do
+    if e.file == file then e.official = off end
+  end
+  storage.writeJSON(dir .. '/index.json', idx)
+  runsCache = nil
+end
+
 local function entryText(e)
   return table.concat({ tostring(e.driver or ''), tostring(e.time or ''), tostring(e.file or ''), tostring(e.layout or ''), tostring(e.car or ''),
     e.tag == 'szabad' and 'szabad felvétel' or '', e.zero and 'nullás' or '' }, ' ')
@@ -13705,6 +13911,14 @@ end
 -- Score text of a saved run, with the judge's deduction (A16) if there is one.
 local function scoreText(app, e)
   if e.final == nil then return '–' end
+  if e.official then
+    -- a followed car's run: the pilot's own result is the official one
+    if e.official.zero then return 'NULLÁS ✓' end
+    local d = app and app.getDeduction and app.getDeduction(e.file)
+    local f = tonumber(e.official.final) or 0
+    if d and (d.amount or 0) > 0 then return string.format('%s (−%s) ✓', U.t1(math.max(0, f - d.amount)), U.t1(d.amount)) end
+    return U.t1(f) .. ' ✓'
+  end
   if e.zero then return 'NULLÁS' end
   local d = app and app.getDeduction and app.getDeduction(e.file)
   if d and (d.amount or 0) > 0 then
@@ -13743,8 +13957,8 @@ local function serverRuns(app)
       local lines = { 'Idő\tPilóta\tAutó\tPont\tLine\tAngle\tStílus\tNullás\tHibák\tPályaterv' }
       for _, e in ipairs(list) do
         lines[#lines + 1] = table.concat({ e.time or '', e.driver or '', e.car or '',
-          scores and string.format('%.1f', e.final or 0) or '', scores and string.format('%.1f', e.line or 0) or '',
-          scores and string.format('%.1f', e.angle or 0) or '', scores and string.format('%.1f', e.style or 0) or '',
+          scores and string.format('%.2f', e.final or 0) or '', scores and string.format('%.2f', e.line or 0) or '',
+          scores and string.format('%.2f', e.angle or 0) or '', scores and string.format('%.2f', e.style or 0) or '',
           e.zero and ('igen: ' .. (e.zeroReason or '')) or '', faultsText(e), e.layout or '' }, '\t')
       end
       local text = table.concat(lines, '\n')
@@ -13797,12 +14011,15 @@ function M.drawRunsTab(app)
         local name = tostring(e.driver or '?')
         local scoreTxt = scoreText(app, e)
         if not platform.canSeeScores() and e.final ~= nil and not e.zero then scoreTxt = 'kész' end
-        local col = e.final == nil and U.col.dim or (e.zero and U.col.red or U.col.green)
+        local zero = e.zero
+        if e.official then zero = e.official.zero == true end
+        local col = e.final == nil and U.col.dim or (zero and U.col.red or U.col.green)
         ui.textColored(string.format('%-19s', e.time ~= '' and e.time or e.file), U.col.dim)
         ui.sameLine(170)
         ui.text(name)
         ui.sameLine(330)
         ui.textColored(scoreTxt, col)
+        if e.official then U.tip(string.format('Hivatalos: a pilóta saját gépének eredménye. Ez a gép (a követett autót pontozva): %s.', e.zero and 'NULLÁS' or U.t1(e.final))) end
         ui.sameLine(430)
         ui.textColored(e.tag == 'szabad' and 'szabad felvétel' or (e.tag == 'megszakitott' and 'megszakított' or (e.layout or '')), U.col.dim)
         ui.sameLine(590)
@@ -14619,7 +14836,7 @@ function M.run(record)
     slim.samplesLeftOut = n
     msg.record = slim
   end
-  local what = ((msg.tag == 'futás' or msg.tag == 'futás (néző gépén)') and res) and ('futás, ' .. (res.zeroRun and 'nullás' or string.format('%.1f pont', res.final or 0))) or msg.tag
+  local what = ((msg.tag == 'futás' or msg.tag == 'futás (néző gépén)') and res) and ('futás, ' .. (res.zeroRun and 'nullás' or string.format('%.2f pont', res.final or 0))) or msg.tag
   return push('run', msg, what)
 end
 
@@ -15033,6 +15250,7 @@ local event = require('src/event')
 local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
+local official = require('src/official')
 
 local app = {
   version = APP_VERSION,
@@ -15049,6 +15267,7 @@ app.netsync = netsync
 app.upload = upload
 app.drivers = Drivers
 app.event = event
+app.official = official
 app.cfg = config.merge(app.settings.scoring)
 if visibility.migrate(app.settings) then storage.saveSettings(app.settings) end
 -- 0.3.14: the judged car follows the camera by default (spectator mode). Older settings had 'own' as
@@ -15082,6 +15301,23 @@ local function status(msg, color, seconds)
   statusUntil = now() + (seconds or 6)
 end
 app.status = status
+
+-- 0.5.0: one result for everyone – the followed car's run shows the pilot's own (official) result as soon
+-- as it arrives (src/official.lua). `resultMeta.official` = the official part kept in the run index (a run
+-- opened from its file later).
+function app.officialView(res)
+  local stored = app.resultMeta and app.lastResult == res and app.resultMeta.official or nil
+  return official.view(res, stored)
+end
+app.onServerRun = function(e) official.onPilot(e) end
+official.onPaired = function(p, why)
+  if p.file then pcall(Runs.setOfficial, p.file, official.compact(p.official)) end
+  if why == 'pair' and p.res and app.lastResult == p.res and p.official then
+    local e = p.official
+    status(e.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. tostring(e.zeroReason or ''))
+      or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(tonumber(e.final) or 0) .. ' pont'), e.zero and U.col.red or U.col.green, 10)
+  end
+end
 
 -- Hotkeys and the main switch of the track drawings (E01) ------------------------------------------
 controls.init(platform.online)
@@ -15310,6 +15546,7 @@ local function saveRecord(rows, result, tag)
     end
     local file = path:match('[^/\\]+$')
     if record.result and app.lastResult == record.result and app.resultMeta then app.resultMeta.file = file end
+    local pend = record.result and official.entryOf(record.result)
     local sp = result and result.split or {}
     local f = result and result.faults or {}
     Runs.addToIndex({
@@ -15321,7 +15558,9 @@ local function saveRecord(rows, result, tag)
       line = sp.line, angle = sp.angle, style = sp.style,
       zeroReason = result and result.zeroRun and table.concat(result.zeroReasons or {}, ', ') or nil,
       oneWheel = f.oneWheel, twoWheel = f.twoWheel, corrections = f.corrections, wallSaves = f.wallSaves, overRot = f.overRotations,
+      official = pend and pend.official and official.compact(pend.official) or nil,
     })
+    if record.result then official.setFile(record.result, file) end
   end)
 end
 
@@ -15339,11 +15578,23 @@ local function onEvent(ev, s)
     app.resultLayout = app.layout
     app.resultCompiled = app.compiled
     app.livePartial = nil
+    -- the followed (remote) car: the pilot's own result is the official one (pairs with it when it arrives)
+    local watched = app.watchedCar or 0
+    if watched ~= 0 then
+      local okN, dn = pcall(ac.getDriverName, watched)
+      official.noteLocal(res, watched, okN and dn and tostring(dn) or nil)
+    end
     saveRecord(rows, res, nil)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
-    status(res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or ('Futás kész: ' .. U.t1(res.final) .. ' pont'),
-      res.zeroRun and U.col.red or U.col.green, 10)
+    local v = official.view(res)
+    if v and v.source == 'official' then
+      status(v.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. v.reason) or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(v.final) .. ' pont'),
+        v.zero and U.col.red or U.col.green, 10)
+    else
+      status((res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or ('Futás kész: ' .. U.t1(res.final) .. ' pont'))
+        .. (watched ~= 0 and ' (ez a gép – vár a pilóta gépének eredményére)' or ''), res.zeroRun and U.col.red or U.col.green, 10)
+    end
     if pendingRebuild then rebuildJudge() end
   elseif ev.type == 'runAborted' then
     local rows = recorder:stop()
@@ -15400,8 +15651,10 @@ function app.openRun(file, rescore)
   if type(rec) ~= 'table' then status('Nem sikerült beolvasni: ' .. file, U.col.red) return end
   local recLayout = layoutMod.sanitize(rec.layout)
   if not rescore and rec.result then
+    local stored = nil
+    for _, e in ipairs(Runs.entries() or {}) do if e.file == file then stored = e.official break end end
     app.lastResult = rec.result
-    app.resultMeta = { header = rec.header, time = rec.header and rec.header.time, layoutName = rec.layoutName, file = file }
+    app.resultMeta = { header = rec.header, time = rec.header and rec.header.time, layoutName = rec.layoutName, file = file, official = stored }
     app.resultLayout = recLayout
     app.resultCompiled = layoutMod.compile(recLayout, config.merge(rec.scoring))
     selectTab = 'result'

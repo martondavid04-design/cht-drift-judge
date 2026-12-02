@@ -38,6 +38,19 @@ function M.addToIndex(entry)
   runsCache = nil
 end
 
+-- 0.5.0: the official (pilot's own PC) result of a followed car's run, once it arrived (src/official.lua)
+function M.setOfficial(file, off)
+  if not file or not off then return end
+  local dir = storage.runsDir()
+  local idx = storage.readJSON(dir .. '/index.json')
+  if type(idx) ~= 'table' then return end
+  for _, e in ipairs(idx) do
+    if e.file == file then e.official = off end
+  end
+  storage.writeJSON(dir .. '/index.json', idx)
+  runsCache = nil
+end
+
 local function entryText(e)
   return table.concat({ tostring(e.driver or ''), tostring(e.time or ''), tostring(e.file or ''), tostring(e.layout or ''), tostring(e.car or ''),
     e.tag == 'szabad' and 'szabad felvétel' or '', e.zero and 'nullás' or '' }, ' ')
@@ -63,6 +76,14 @@ end
 -- Score text of a saved run, with the judge's deduction (A16) if there is one.
 local function scoreText(app, e)
   if e.final == nil then return '–' end
+  if e.official then
+    -- a followed car's run: the pilot's own result is the official one
+    if e.official.zero then return 'NULLÁS ✓' end
+    local d = app and app.getDeduction and app.getDeduction(e.file)
+    local f = tonumber(e.official.final) or 0
+    if d and (d.amount or 0) > 0 then return string.format('%s (−%s) ✓', U.t1(math.max(0, f - d.amount)), U.t1(d.amount)) end
+    return U.t1(f) .. ' ✓'
+  end
   if e.zero then return 'NULLÁS' end
   local d = app and app.getDeduction and app.getDeduction(e.file)
   if d and (d.amount or 0) > 0 then
@@ -101,8 +122,8 @@ local function serverRuns(app)
       local lines = { 'Idő\tPilóta\tAutó\tPont\tLine\tAngle\tStílus\tNullás\tHibák\tPályaterv' }
       for _, e in ipairs(list) do
         lines[#lines + 1] = table.concat({ e.time or '', e.driver or '', e.car or '',
-          scores and string.format('%.1f', e.final or 0) or '', scores and string.format('%.1f', e.line or 0) or '',
-          scores and string.format('%.1f', e.angle or 0) or '', scores and string.format('%.1f', e.style or 0) or '',
+          scores and string.format('%.2f', e.final or 0) or '', scores and string.format('%.2f', e.line or 0) or '',
+          scores and string.format('%.2f', e.angle or 0) or '', scores and string.format('%.2f', e.style or 0) or '',
           e.zero and ('igen: ' .. (e.zeroReason or '')) or '', faultsText(e), e.layout or '' }, '\t')
       end
       local text = table.concat(lines, '\n')
@@ -155,12 +176,15 @@ function M.drawRunsTab(app)
         local name = tostring(e.driver or '?')
         local scoreTxt = scoreText(app, e)
         if not platform.canSeeScores() and e.final ~= nil and not e.zero then scoreTxt = 'kész' end
-        local col = e.final == nil and U.col.dim or (e.zero and U.col.red or U.col.green)
+        local zero = e.zero
+        if e.official then zero = e.official.zero == true end
+        local col = e.final == nil and U.col.dim or (zero and U.col.red or U.col.green)
         ui.textColored(string.format('%-19s', e.time ~= '' and e.time or e.file), U.col.dim)
         ui.sameLine(170)
         ui.text(name)
         ui.sameLine(330)
         ui.textColored(scoreTxt, col)
+        if e.official then U.tip(string.format('Hivatalos: a pilóta saját gépének eredménye. Ez a gép (a követett autót pontozva): %s.', e.zero and 'NULLÁS' or U.t1(e.final))) end
         ui.sameLine(430)
         ui.textColored(e.tag == 'szabad' and 'szabad felvétel' or (e.tag == 'megszakitott' and 'megszakított' or (e.layout or '')), U.col.dim)
         ui.sameLine(590)

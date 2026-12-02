@@ -326,7 +326,7 @@ function M.run(record)
     slim.samplesLeftOut = n
     msg.record = slim
   end
-  local what = ((msg.tag == 'futás' or msg.tag == 'futás (néző gépén)') and res) and ('futás, ' .. (res.zeroRun and 'nullás' or string.format('%.1f pont', res.final or 0))) or msg.tag
+  local what = ((msg.tag == 'futás' or msg.tag == 'futás (néző gépén)') and res) and ('futás, ' .. (res.zeroRun and 'nullás' or string.format('%.2f pont', res.final or 0))) or msg.tag
   return push('run', msg, what)
 end
 

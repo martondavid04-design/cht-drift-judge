@@ -68,11 +68,30 @@ local function cards(res, meta, app)
   local offTxt = string.format('%d / %d', f.oneWheel or 0, f.twoWheel or 0)
   U.card('##c3', w, h, 'Pályaelhagyás (1 kerék / 2+ kerék)', offTxt, ((f.oneWheel or 0) + (f.twoWheel or 0)) > 0 and U.col.red or U.col.text)
   ui.sameLine(0, gap)
-  if res.zeroRun then
-    U.card('##c4', w, h, 'Végső pontszám', 'NULLÁS KÖR', U.col.red, true, table.concat(res.zeroReasons or {}, ', '))
+  -- 0.5.0: the followed car's run on a judge's PC shows the pilot's own (official) result once it arrived
+  local v = app and app.officialView and app.officialView(res) or nil
+  local official = v and v.source == 'official'
+  if (official and v.zero) or (not official and res.zeroRun) then
+    U.card('##c4', w, h, official and 'Végső pontszám (hivatalos)' or 'Végső pontszám', 'NULLÁS KÖR', U.col.red, true,
+      official and v.reason or table.concat(res.zeroReasons or {}, ', '))
+  elseif official then
+    U.card('##c4', w, h, 'Végső pontszám (hivatalos)', U.t1(v.final), U.col.green, true, 'a pilóta gépének eredménye')
   else
     U.card('##c4', w, h, 'Végső pontszám', U.t1(res.final), U.col.green, true,
       (res.deductionTotal or 0) > 0 and string.format('levonás: −%s', U.t1(res.deductionTotal)) or nil)
+  end
+  local note = v and app.official and app.official.note(v)
+  if note then
+    ui.offsetCursorY(2)
+    U.text(note, 13, official and U.col.green or U.col.yellow, official)
+    if official then
+      U.tip('Mindenki ugyanazt az eredményt kapja: a hivatalos pont a pilóta saját gépéé (minden képkockával, a valódi kerékhelyekkel mér). Az alábbi részletek (zónák, stílus, térkép) ezen a gépen mérve – a távoli autó kevesebb adatából, ezért kicsit eltérhetnek.')
+    else
+      U.tip('A pilóta saját programja a futás végén elküldi az eredményét mindenkinek; amint megérkezik, ez a gép is azt mutatja (HUD, Eredmény, Versenyzők, közvetítés).')
+    end
+    if official then
+      U.text(string.format('Hivatalos részpontok: Line %s · Angle %s · Stílus %s', U.t1(v.line), U.t1(v.angle), U.t1(v.style)), 12, U.col.dim)
+    end
   end
   -- points by criterion (Drift Masters 2025: Line 60, Angle 20, Style 20)
   local sp = res.split
@@ -89,7 +108,7 @@ local function cards(res, meta, app)
       ui.endGroup()
     end
   end
-  U.text('Az értékek tizedre levágva jelennek meg; az összegek teljes pontossággal számolnak.', 12, U.col.dim)
+  U.text('A pontok két tizedesjeggyel, a valós értékkel látszanak (mindenhol ugyanígy: HUD, Versenyzők, TOP, Discord).', 12, U.col.dim)
 
   -- secondary fault pills
   local pills = {}
@@ -134,10 +153,13 @@ function R.judgeDeduction(res, meta, app)
   local F = ui.InputTextFlags
   local nt, nch = ui.inputText('Megjegyzés (pl. korrekció az OZ 2-ben)##dedNote_' .. meta.file, note, bit.bor(F.Placeholder or 0))
   if nch and nt ~= nil and nt ~= note then app.setDeduction(meta.file, amount, nt) end
-  if res.zeroRun then
+  local v = app.officialView and app.officialView(res) or nil
+  local base, zero = res.final or 0, res.zeroRun
+  if v and v.source == 'official' then base, zero = v.final, v.zero end
+  if zero then
     U.text('Nullás kör: a levonás nem változtat rajta.', 12, U.col.dim)
   elseif amount > 0 then
-    U.text(string.format('Végső a bírói levonás után: %s pont (program: %s, levonás: −%s)', U.t1(math.max(0, (res.final or 0) - amount)), U.t1(res.final), U.t1(amount)), 15, U.col.green, true)
+    U.text(string.format('Végső a bírói levonás után: %s pont (program: %s, levonás: −%s)', U.t1(math.max(0, base - amount)), U.t1(base), U.t1(amount)), 15, U.col.green, true)
   end
 end
 

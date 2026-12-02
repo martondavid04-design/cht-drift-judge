@@ -34,6 +34,7 @@ local event = require('src/event')
 local top = require('src/top')
 local EventUI = require('src/ui_event')
 local Broadcast = require('src/ui_broadcast')
+local official = require('src/official')
 
 local app = {
   version = APP_VERSION,
@@ -50,6 +51,7 @@ app.netsync = netsync
 app.upload = upload
 app.drivers = Drivers
 app.event = event
+app.official = official
 app.cfg = config.merge(app.settings.scoring)
 if visibility.migrate(app.settings) then storage.saveSettings(app.settings) end
 -- 0.3.14: the judged car follows the camera by default (spectator mode). Older settings had 'own' as
@@ -83,6 +85,23 @@ local function status(msg, color, seconds)
   statusUntil = now() + (seconds or 6)
 end
 app.status = status
+
+-- 0.5.0: one result for everyone – the followed car's run shows the pilot's own (official) result as soon
+-- as it arrives (src/official.lua). `resultMeta.official` = the official part kept in the run index (a run
+-- opened from its file later).
+function app.officialView(res)
+  local stored = app.resultMeta and app.lastResult == res and app.resultMeta.official or nil
+  return official.view(res, stored)
+end
+app.onServerRun = function(e) official.onPilot(e) end
+official.onPaired = function(p, why)
+  if p.file then pcall(Runs.setOfficial, p.file, official.compact(p.official)) end
+  if why == 'pair' and p.res and app.lastResult == p.res and p.official then
+    local e = p.official
+    status(e.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. tostring(e.zeroReason or ''))
+      or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(tonumber(e.final) or 0) .. ' pont'), e.zero and U.col.red or U.col.green, 10)
+  end
+end
 
 -- Hotkeys and the main switch of the track drawings (E01) ------------------------------------------
 controls.init(platform.online)
@@ -311,6 +330,7 @@ local function saveRecord(rows, result, tag)
     end
     local file = path:match('[^/\\]+$')
     if record.result and app.lastResult == record.result and app.resultMeta then app.resultMeta.file = file end
+    local pend = record.result and official.entryOf(record.result)
     local sp = result and result.split or {}
     local f = result and result.faults or {}
     Runs.addToIndex({
@@ -322,7 +342,9 @@ local function saveRecord(rows, result, tag)
       line = sp.line, angle = sp.angle, style = sp.style,
       zeroReason = result and result.zeroRun and table.concat(result.zeroReasons or {}, ', ') or nil,
       oneWheel = f.oneWheel, twoWheel = f.twoWheel, corrections = f.corrections, wallSaves = f.wallSaves, overRot = f.overRotations,
+      official = pend and pend.official and official.compact(pend.official) or nil,
     })
+    if record.result then official.setFile(record.result, file) end
   end)
 end
 
@@ -340,11 +362,23 @@ local function onEvent(ev, s)
     app.resultLayout = app.layout
     app.resultCompiled = app.compiled
     app.livePartial = nil
+    -- the followed (remote) car: the pilot's own result is the official one (pairs with it when it arrives)
+    local watched = app.watchedCar or 0
+    if watched ~= 0 then
+      local okN, dn = pcall(ac.getDriverName, watched)
+      official.noteLocal(res, watched, okN and dn and tostring(dn) or nil)
+    end
     saveRecord(rows, res, nil)
     app.sendRunResult(res)
     if app.settings.ui.autoOpenResult ~= false then selectTab = 'result' end
-    status(res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or ('Futás kész: ' .. U.t1(res.final) .. ' pont'),
-      res.zeroRun and U.col.red or U.col.green, 10)
+    local v = official.view(res)
+    if v and v.source == 'official' then
+      status(v.zero and ('Hivatalos eredmény (a pilóta gépe): NULLÁS – ' .. v.reason) or ('Hivatalos eredmény (a pilóta gépe): ' .. U.t1(v.final) .. ' pont'),
+        v.zero and U.col.red or U.col.green, 10)
+    else
+      status((res.zeroRun and ('Nullás kör: ' .. table.concat(res.zeroReasons, ', ')) or ('Futás kész: ' .. U.t1(res.final) .. ' pont'))
+        .. (watched ~= 0 and ' (ez a gép – vár a pilóta gépének eredményére)' or ''), res.zeroRun and U.col.red or U.col.green, 10)
+    end
     if pendingRebuild then rebuildJudge() end
   elseif ev.type == 'runAborted' then
     local rows = recorder:stop()
@@ -401,8 +435,10 @@ function app.openRun(file, rescore)
   if type(rec) ~= 'table' then status('Nem sikerült beolvasni: ' .. file, U.col.red) return end
   local recLayout = layoutMod.sanitize(rec.layout)
   if not rescore and rec.result then
+    local stored = nil
+    for _, e in ipairs(Runs.entries() or {}) do if e.file == file then stored = e.official break end end
     app.lastResult = rec.result
-    app.resultMeta = { header = rec.header, time = rec.header and rec.header.time, layoutName = rec.layoutName, file = file }
+    app.resultMeta = { header = rec.header, time = rec.header and rec.header.time, layoutName = rec.layoutName, file = file, official = stored }
     app.resultLayout = recLayout
     app.resultCompiled = layoutMod.compile(recLayout, config.merge(rec.scoring))
     selectTab = 'result'
