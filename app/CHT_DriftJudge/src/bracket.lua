@@ -231,6 +231,116 @@ function B.challongeText(seeds)
   return table.concat(lines, '\n')
 end
 
+-- Classification (0.4.3, B05: „ki nyerte és ki hányadik volt”) ------------------------------------------
+-- Winner 1., final loser 2., then the losers of each earlier round, among themselves by qualifying
+-- place (DM: drivers out in the same round are classified by qualifying); while a round is not over,
+-- its losers so far get the range (e.g. 5–8.). Qualified drivers left out of the bracket follow by
+-- qualifying place, then those out of the qualifying (two zero runs, no place).
+-- Without a bracket: the qualifying order. Returns
+-- { { place = n | nil, range = '5–8' | nil, name, stage = 'Győztes' | 'Döntő' | 'Elődöntő' | 'Top 8' | … | 'Kvalifikáció', quali = n, out = bool }, … }
+function B.standings(br, quali)
+  local qplace, out, placed = {}, {}, {}
+  for _, q in ipairs(quali or {}) do if q.place then qplace[q.name] = q.place end end
+  local function qp(name) return qplace[name] or 999 end
+  local inBracket = 0
+  if br and br.rounds and #br.rounds > 0 then
+    local R = #br.rounds
+    local champ = B.champion(br)
+    if champ then
+      out[#out + 1] = { place = 1, name = champ, stage = 'Győztes', quali = qplace[champ] }
+      placed[champ] = true
+    end
+    for r = R, 1, -1 do
+      local round = br.rounds[r]
+      local losers, done, real = {}, true, 0
+      for _, b in ipairs(round.battles) do
+        if not b.bye and (b.a or b.b) then
+          if b.a and b.b then real = real + 1 end
+          if b.winner and b.a and b.b then
+            losers[#losers + 1] = B.loserName(b)
+          else
+            done = false
+          end
+        elseif not b.bye and not b.a and not b.b then
+          done = false
+        end
+      end
+      table.sort(losers, function(x, y)
+        if qp(x) ~= qp(y) then return qp(x) < qp(y) end
+        return tostring(x):lower() < tostring(y):lower()
+      end)
+      local first = #round.battles + 1
+      local stage = r == R and 'Döntő' or (round.name or ('Top ' .. (#round.battles * 2)))
+      local last = first + math.max(real, #losers) - 1
+      for i, name in ipairs(losers) do
+        local e = { name = name, stage = stage, quali = qplace[name] }
+        if done or first == last then e.place = first + i - 1 else e.range = string.format('%d–%d', first, last) end
+        out[#out + 1] = e
+        placed[name] = true
+      end
+    end
+    for _, round in ipairs(br.rounds) do
+      for _, b in ipairs(round.battles) do
+        if b.a then placed[b.a] = placed[b.a] or false end
+        if b.b then placed[b.b] = placed[b.b] or false end
+      end
+    end
+    for _, v in pairs(placed) do inBracket = inBracket + 1 end
+  end
+  -- qualified, but not in the bracket (or no bracket yet): by qualifying place
+  local rest = {}
+  for _, q in ipairs(quali or {}) do
+    if q.place and placed[q.name] == nil then rest[#rest + 1] = q end
+  end
+  table.sort(rest, function(x, y) return x.place < y.place end)
+  for i, q in ipairs(rest) do
+    out[#out + 1] = { place = inBracket + i, name = q.name, stage = 'Kvalifikáció', quali = q.place,
+      best = q.best and (q.best.zero and 0 or tonumber(q.best.final)) or nil }
+  end
+  for _, q in ipairs(quali or {}) do
+    if q.status == 'out' and placed[q.name] == nil then
+      out[#out + 1] = { name = q.name, stage = 'Kvalifikáció', out = true, why = q.why }
+    end
+  end
+  return out
+end
+
+-- Still in the bracket (not out yet), in seed order.
+function B.alive(br)
+  local out, lost = {}, {}
+  if not br or not br.rounds then return out end
+  for _, round in ipairs(br.rounds) do
+    for _, b in ipairs(round.battles) do
+      if b.winner and b.a and b.b then lost[B.loserName(b)] = true end
+    end
+  end
+  local seen = {}
+  for _, round in ipairs(br.rounds) do
+    for _, b in ipairs(round.battles) do
+      for _, n in ipairs({ b.a or false, b.b or false }) do
+        if n and not lost[n] and not seen[n] then seen[n] = true; out[#out + 1] = n end
+      end
+    end
+  end
+  return out
+end
+
+-- The classification as text (Discord / Facebook), one line per driver.
+function B.standingsText(title, list)
+  local lines = { title }
+  local medal = { '🥇', '🥈', '🥉' }
+  for _, e in ipairs(list or {}) do
+    if e.out then
+      lines[#lines + 1] = string.format('– %s (%s)', e.name, e.why or 'kiesett a kvalifikációban')
+    else
+      local pos = e.place and (medal[e.place] and (medal[e.place] .. ' ' .. e.place .. '.') or (e.place .. '.')) or ((e.range or '?') .. '.')
+      lines[#lines + 1] = string.format('%s %s – %s%s', pos, e.name, e.stage,
+        (e.quali and e.stage ~= 'Kvalifikáció') and string.format(' (kvali %d.)', e.quali) or (e.best and string.format(' (%.1f)', e.best) or ''))
+    end
+  end
+  return table.concat(lines, '\n')
+end
+
 function B.resultsText(br)
   local lines = { 'Kör\tCsata\tA (kiemelés)\tB (kiemelés)\tGyőztes\tOMT\tMegjegyzés' }
   for r, round in ipairs(br and br.rounds or {}) do

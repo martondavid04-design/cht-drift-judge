@@ -124,6 +124,12 @@ local function settingsPanel(app, E)
   if #judgeCandidates(app, E) == 0 then U.text('Még nincs bíró a szerveren (Versenyzők fül → Bíró).', 12, U.col.dim) end
   U.text('Szavazni a kijelölt bírók és a bíró / admin szerepűek tudnak a saját gépükről.', 12, U.col.dim)
   ui.offsetCursorY(4)
+  local dc = ev.discord ~= false
+  if U.button((dc and '● ' or '○ ') .. 'Discord: az állás és a végeredmény a csatornára##evDiscord', 0, false,
+    'Ha a táblázat scriptjében be van állítva a verseny Discord-webhookja, a verseny állása egy üzenetben a csatornára megy, és minden változáskor frissül (a végén dobogó-képpel). Próbaversenynél kapcsold ki: a már elküldött üzenet is törlődik.') then
+    E.setDiscord(not dc)
+  end
+  ui.offsetCursorY(4)
   if U.button('Verseny bezárása ezen a gépen##evClose', 0, false, 'A verseny ezen a gépen elmentve megmarad (Verseny fül → Korábbi versenyek → Megnyitás); a többi gép a legutóbbi állapotot látja.') then
     E.ev = nil
   end
@@ -184,6 +190,7 @@ local function header(app, E, ev)
   tabButton('quali', 'Kvalifikáció', v == 'quali', 'A kvalifikáció rangsora (C13), 3. esély, kivétel, a tábla összeállítása.')
   tabButton('bracket', 'Tábla', v == 'bracket', 'A Top 32 / 16 / 8 tábla.')
   tabButton('battle', 'Csata', v == 'battle', 'Az aktuális tandem csata: élesítés, mérés, levonás, szavazás.')
+  tabButton('standings', ev.phase == 'done' and 'Végeredmény' or 'Állás', v == 'standings', 'Ki hányadik (a győztes, a döntős, aztán körönként a kiesők a kvalifikációs helyük szerint), másolható Discordra.')
   tabButton('log', 'Napló', v == 'log', 'Minden döntés és változás időrendben.')
   ui.dummy(vec2(0, 0))
   ui.separator()
@@ -644,6 +651,31 @@ local function battleView(app, E, ev)
   votePanel(app, E, ev, b, live)
 end
 
+-- Classification (0.4.3, B05: „ki nyerte és ki hányadik volt”) ------------------------------------------------
+local function standingsView(app, E, ev)
+  local list = E.standings()
+  if U.button('Másolás (Discord / Facebook)##evStCopy', 0, #list == 0, 'A ' .. (ev.phase == 'done' and 'végeredmény' or 'mostani állás') .. ' szövegként a vágólapra (érmekkel).') then
+    if callable(ac.setClipboardText) then pcall(ac.setClipboardText, E.standingsText()) end
+    if app.status then app.status('Az állás a vágólapon.', U.col.green) end
+  end
+  ui.sameLine(0, 12)
+  U.text(ev.discord ~= false and 'Discordra is megy (ha a webhook be van állítva a táblázat scriptjében).' or 'Discord: kikapcsolva ennél a versenynél.', 12, U.col.dim)
+  U.text('Győztes 1., döntős 2.; a korábbi körök kiesői a kvalifikációs helyük szerint (amíg a kör tart: tól–ig). A táblába be nem jutottak a kvalifikáció szerint.', 12, U.col.dim)
+  ui.offsetCursorY(4)
+  if #list == 0 then U.text('Még nincs állás (nincs kvalifikált pilóta).', 13, U.col.dim) return end
+  local medal = { U.col.orange, U.col.text, U.col.text }
+  for _, e in ipairs(list) do
+    local pos = e.out and '–' or (e.place and (e.place .. '.') or ((e.range or '?') .. '.'))
+    U.text(pos, 15, e.place and e.place <= 3 and medal[e.place] or U.col.text, e.place ~= nil and e.place <= 3)
+    ui.sameLine(60)
+    ui.text(e.name)
+    ui.sameLine(280)
+    U.text(e.out and tostring(e.why or 'kiesett a kvalifikációban') or tostring(e.stage), 12, e.place == 1 and U.col.green or U.col.dim)
+    if e.quali and e.stage ~= 'Kvalifikáció' then ui.sameLine(440); U.text(string.format('kvali %d.', e.quali), 12, U.col.dim) end
+    if e.best then ui.sameLine(440); U.text(string.format('legjobb %.1f', e.best), 12, U.col.dim) end
+  end
+end
+
 local function logView(app, E, ev)
   for i, m in ipairs(E.messages) do
     if i > 10 then break end
@@ -666,6 +698,7 @@ function V.drawTab(app)
     if v == 'quali' then qualiView(app, E, ev)
     elseif v == 'bracket' then bracketView(app, E, ev)
     elseif v == 'battle' then battleView(app, E, ev)
+    elseif v == 'standings' then standingsView(app, E, ev)
     else logView(app, E, ev) end
   end)
 end

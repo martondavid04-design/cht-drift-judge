@@ -49,10 +49,22 @@ local maxTries = 4
 M.clockFn = nil                    -- offline tests: a fake clock
 local function clock() return (M.clockFn or os.clock)() end
 
+-- 0.4.3: the random part was the same on every PC (math.random is not seeded), so PCs that started in the
+-- same second (everyone joining the server) got the same session – and run – IDs. Now a hash of the
+-- Steam ID / driver name, the CPU clock and a fresh table's address (different on every PC and start).
 local function newSessionId()
   local okT, t = pcall(os.time)
   local base = okT and t or math.floor(clock() * 1000)
-  return string.format('%x-%04x', base, math.random(0, 0xffff))
+  local okN, name = pcall(ac.getDriverName, 0)
+  local seed = table.concat({ tostring(platform.steamID and platform.steamID() or ''), tostring(okN and name or ''),
+    string.format('%.6f', clock()), tostring({}), tostring(math.random()) }, '|')
+  local h1, h2 = 7, 11
+  for i = 1, #seed do
+    local b = seed:byte(i)
+    h1 = (h1 * 31 + b) % 65521
+    h2 = (h2 * 131 + b) % 65519
+  end
+  return string.format('%x-%04x%04x', base, h1, h2)
 end
 M.sessionId = newSessionId()
 

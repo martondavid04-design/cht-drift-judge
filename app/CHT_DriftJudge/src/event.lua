@@ -167,6 +167,9 @@ function E.touch(why)
   if not ev or not E.isDirector() then return end
   ev.rev = (ev.rev or 0) + 1
   ev.updated = now()
+  -- the classification (0.4.3): the Állás view, the copy for Discord and the data sheet's Discord message
+  local okS, st = pcall(bracket.standings, ev.bracket, ev.quali and ev.quali.table)
+  ev.standings = okS and st or ev.standings
   if why then
     ev.log = ev.log or {}
     table.insert(ev.log, 1, { t = ev.updated, text = why, by = ownName() })
@@ -210,13 +213,37 @@ function E.create(name)
     created = now(), updated = now(), rev = 0,
     track = storage.trackKey(), layout = app and app.layout and app.layout.name or '',
     director = { name = ownName(), steamId = platform.steamID() },
-    judgeCount = 2, judges = {}, phase = 'quali',
+    judgeCount = 2, judges = {}, phase = 'quali', discord = true,
     quali = { from = now(), manual = {}, table = {} },
     current = nil, log = {},
   }
   savedRev = 0
   E.touch('verseny létrehozva: ' .. E.ev.name)
   return E.ev
+end
+
+-- Discord (0.4.3, B05): the data sheet script sends the competition's standing to the Discord channel
+-- (if a webhook is set there). Off: e.g. for a trial competition – the message already sent is deleted.
+function E.setDiscord(on)
+  local ev = E.ev
+  if not ev or not E.isDirector() then return end
+  ev.discord = on and true or false
+  E.touch(on and 'Discord: az állás a csatornára megy' or 'Discord: kikapcsolva (az elküldött üzenet törlődik)')
+end
+
+function E.standings()
+  local ev = E.ev
+  if not ev then return {} end
+  local ok, st = pcall(bracket.standings, ev.bracket, ev.quali and ev.quali.table)
+  return ok and st or (ev.standings or {})
+end
+
+function E.standingsText()
+  local ev = E.ev
+  if not ev then return '' end
+  local title = string.format('%s – %s (%s · %s)', tostring(ev.name), ev.phase == 'done' and 'végeredmény' or 'állás',
+    tostring(ev.track or ''):gsub('__', ' / '), tostring(ev.layout or ''))
+  return bracket.standingsText(title, E.standings())
 end
 
 function E.open(ev)

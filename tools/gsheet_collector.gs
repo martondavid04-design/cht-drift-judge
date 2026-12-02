@@ -17,8 +17,14 @@
  *   · ?action=events&track=<pálya kulcsa> (a pálya versenyei) · ?action=event&id=<verseny ID> (egy verseny)
  *   · ?action=top&track=<pálya/layout>&layout=<pályaterv>&days=0|1|7|30&n=5 (0.4.2: a legjobb pilóták a
  *     Futások lapról – a pilóták saját gépének eredménye, szerveren, nullás nélkül; szerver-újraindítás után is)
+ * Discord (0.4.3, B05): ha a Script Properties-ben be van állítva a DISCORD_TOP és / vagy a DISCORD_EVENT
+ *   webhook, a TOP 5 (pályánként egy üzenet, folyamatosan szerkesztve) és a jelenlegi verseny (versenyenként
+ *   egy üzenet: állás, végén dobogó-képpel) magától megy a csatornára. Beállítás: ?key=…&action=discord
+ *   &do=set&kind=top|event&url=<webhook> (üres url = ki), do=status | test | top | event | preview.
  *   (a szerepeknél a Steam ID helyett csak egy ujjlenyomat megy ki, lásd hashId_)
  * Olvasás (olvasó kulccsal): ?key=…&action=ping | stats | runs | debug | sessions | roles_full | telemetry&run=<futás ID>
+ *   (&driver= &judge= ha több futásnak ugyanaz az azonosítója, vagy &file=<Drive-fájl>) | pairs&since=<dátum>
+ *   (a néző / bíró gépén és a pilóta gépén mért eredmény ugyanarra a futásra) | discord&do=…
  *
  * Két kulcs van: a KEY-t (írás) a program is tartalmazza, ezért nyilvános – vele csak sort lehet hozzáadni.
  * A READ_KEY-jel (olvasás) le lehet kérni az adatokat; ez csak a közzétett scriptben van, a GitHubon nincs.
@@ -56,6 +62,8 @@ const EVENT_MAX = 4 * 1024 * 1024;   // egy verseny legfeljebb ennyi karakter (J
 const LAYOUT_MAX = 3 * 1024 * 1024;  // egy pályaterv legfeljebb ennyi karakter
 const TOP_CACHE = 300;               // a TOP lista ennyi másodpercig a gyorsítótárban (új futásnál törlődik)
 const TOP_DAYS = [0, 1, 7, 30];      // időszak: 0 = mind, 1 = ma, 7 / 30 = az utolsó napok
+const DC_HOOK_RE = /^https:\/\/(?:ptb\.|canary\.)?(?:discord|discordapp)\.com\/api\/webhooks\/\d+\/[\w-]+$/;
+const DC_IMAGE_URL = 'https://quickchart.io/chart'; // a dobogó-kép rajzolója (Chart.js; ha nem megy: kép nélkül)
 
 function sheet_(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -144,17 +152,24 @@ function doPost(e) {
     if (m.type === 'run' && m.record) file = saveRecord_(m);
     const lock = LockService.getScriptLock();
     lock.waitLock(25000);
+    let res;
     try {
-      if (m.type === 'session') return out_(session_(m));
-      if (m.type === 'run') return out_(run_(m, file));
-      if (m.type === 'debug') return out_(debug_(m));
-      if (m.type === 'layout') return out_(layout_(m));
-      if (m.type === 'role') return out_(role_(m));
-      if (m.type === 'event') return out_(event_(m));
-      return out_({ ok: false, error: 'type' });
+      if (m.type === 'session') res = session_(m);
+      else if (m.type === 'run') res = run_(m, file);
+      else if (m.type === 'debug') res = debug_(m);
+      else if (m.type === 'layout') res = layout_(m);
+      else if (m.type === 'role') res = role_(m);
+      else if (m.type === 'event') res = event_(m);
+      else res = { ok: false, error: 'type' };
     } finally {
       lock.releaseLock();
     }
+    // Discord (0.4.3) after the sheet's lock: a slow Discord / image call must not hold up the others
+    if (res && res.ok && (m.type === 'run' || m.type === 'event')) {
+      try { res.discord = m.type === 'run' ? dcAfterRun_(m) : dcAfterEvent_(m); }
+      catch (err) { res.discord = 'hiba'; dcLog_(m.type, String(err)); }
+    }
+    return out_(res);
   } catch (err) {
     return out_({ ok: false, error: String(err) });
   }
@@ -242,7 +257,7 @@ function topCompute_(track, layout, days) {
   for (let i = 0; i < a.length; i++) {
     const r = a[i];
     if (clean_(r[2]) !== 'futás' || clean_(b[i][1]) !== '') continue;
-    if (clean_(r[5]) !== track) continue;
+    if (track !== '*' && clean_(r[5]) !== track) continue;
     if (layout && clean_(r[6]).trim() !== layout) continue;
     const mode = clean_(r[8]);
     if (mode !== 'online' && !(mode === 'app' && onServer(clean_(b[i][0])))) continue;
@@ -257,7 +272,7 @@ function topCompute_(track, layout, days) {
     runs++;
     const e = { name: name, final: fin, line: Number(r[10]) || 0, angle: Number(r[11]) || 0, style: Number(r[12]) || 0,
       time: clean_(r[1]) || Utilities.formatDate(at, TZ, 'yyyy-MM-dd HH:mm:ss'), at: at.getTime(), car: clean_(r[4]),
-      layout: clean_(r[6]), version: clean_(r[7]) };
+      layout: clean_(r[6]), version: clean_(r[7]), track: clean_(r[5]) };
     const o = best[name];
     if (!o || e.final > o.final || (e.final === o.final && (e.line > o.line || (e.line === o.line && (e.angle > o.angle ||
       (e.angle === o.angle && (e.style > o.style || (e.style === o.style && e.at < o.at)))))))) best[name] = e;
@@ -467,6 +482,378 @@ function events_(track) {
   return out.slice(0, 20);
 }
 
+// Discord (0.4.3, B05) ------------------------------------------------------------------------------
+// „Legyen egy toplista, ami a valaha volt legjobb 5-öt mutatja folyamatos frissítéssel. Legyen külön egy
+// jelenlegi kör: az adott kört ki nyerte és ki hányadik volt. 2 külön legyen a top és a jelenlegi verseny.”
+// Két webhook (lehet ugyanaz a csatorna is): DISCORD_TOP és DISCORD_EVENT a Script Properties-ben.
+//  · TOP: pályánként (pálya + pályaterv) egy üzenet, amit a script szerkeszt, ha egy futás bekerül a TOP 5-be;
+//    DISCORD_TOP_SCOPE = all → egy közös üzenet minden pályáról.
+//  · Verseny: versenyenként egy üzenet, a verseny minden mentésekor szerkesztve (kvalifikáció, tábla, végeredmény
+//    dobogó-képpel). A Verseny fülön kikapcsolható (ev.discord = false → az üzenet törlődik).
+// Az állapot (üzenet-azonosító, ujjlenyomat) a Script Properties-ben: dc_top_<…>, dc_ev_<verseny ID>.
+function dcProps_() { return PropertiesService.getScriptProperties(); }
+function dcHook_(kind) {
+  const u = String(dcProps_().getProperty(kind === 'top' ? 'DISCORD_TOP' : 'DISCORD_EVENT') || '').trim();
+  return DC_HOOK_RE.test(u) ? u : '';
+}
+function dcState_(key) { try { return JSON.parse(dcProps_().getProperty(key) || 'null'); } catch (err) { return null; } }
+function dcSetState_(key, v) { if (v) dcProps_().setProperty(key, JSON.stringify(v)); else dcProps_().deleteProperty(key); }
+function dcLog_(where, msg, details) {
+  try {
+    sheet_('Debug').appendRow([now_(), 'Discord', '', 'script', 'hiba', txt_(where, 60), txt_(msg, 500), txt_(JSON.stringify(details || {}), 2000), '']);
+  } catch (err) { /* a napló nem fontos */ }
+}
+function dcHash_(v) {
+  const d = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(v), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(d).slice(0, 16);
+}
+// Discord markdown: a név ne formázzon (csillag, aláhúzás, …), és ne törje meg a kódblokkot
+function dcEsc_(v) { return String(v === undefined || v === null ? '' : v).replace(/([\\*_~`|>#\[\]()])/g, '\\$1').slice(0, 64); }
+function dcPlain_(v) { return String(v === undefined || v === null ? '' : v).replace(/`/g, "'").slice(0, 40); }
+function dcNum_(v) { const n = Number(v); return isFinite(n) ? n.toFixed(1) : '–'; }
+function dcTrack_(t) { return String(t || '').replace(/__/g, ' / '); }
+function dcShortTime_(t) { return String(t || '').replace(/:\d\d$/, ''); }
+
+// Egy kérés a webhookra. method: post | patch | delete. png: kép (Blob) vagy null.
+function dcSend_(hook, method, msgId, payload, png) {
+  const url = hook + (msgId ? '/messages/' + msgId : '') + (method === 'post' ? '?wait=true' : '');
+  const opt = { method: method, muteHttpExceptions: true };
+  if (method !== 'delete') {
+    const body = JSON.parse(JSON.stringify(payload));
+    body.allowed_mentions = { parse: [] };
+    if (png) {
+      body.attachments = [{ id: 0, filename: png.getName() }];
+      opt.payload = { payload_json: JSON.stringify(body), 'files[0]': png };
+    } else {
+      if (method === 'patch') body.attachments = [];
+      opt.contentType = 'application/json';
+      opt.payload = JSON.stringify(body);
+    }
+  }
+  const res = UrlFetchApp.fetch(url, opt);
+  let data = null;
+  try { data = JSON.parse(res.getContentText() || 'null'); } catch (err) { data = null; }
+  return { code: res.getResponseCode(), data: data };
+}
+
+// Új üzenet vagy a régi szerkesztése (ha közben törölték: új). Visszaadja az üzenet azonosítóját vagy null-t.
+function dcPublish_(hook, msgId, payload, png, where) {
+  let r = null;
+  if (msgId) {
+    r = dcSend_(hook, 'patch', msgId, payload, png);
+    if (r.code === 200) return msgId;
+    if (r.code !== 404) { dcLog_(where, 'szerkesztés: HTTP ' + r.code, r.data); return null; }
+  }
+  r = dcSend_(hook, 'post', null, payload, png);
+  if (r.code === 200 && r.data && r.data.id) return String(r.data.id);
+  dcLog_(where, 'küldés: HTTP ' + r.code, r.data);
+  return null;
+}
+
+// Dobogó-kép (Chart.js a QuickChart-on). top: [{ name, line }] az 1., 2., 3. helyezett. Hiba esetén null.
+function dcPodiumChart_(title, subtitle, top) {
+  const idx = [1, 0, 2].filter(function (i) { return top[i]; });
+  const J = function (v) { return JSON.stringify(v); };
+  const names = idx.map(function (i) { return String(top[i].name).slice(0, 32); });
+  const lines = idx.map(function (i) { return String(top[i].line || '').slice(0, 40); });
+  const places = idx.map(function (i) { return String(i + 1); });
+  const h = { 0: 3.0, 1: 2.25, 2: 1.6 };
+  const colors = { 0: '#E8B923', 1: '#B8C1CB', 2: '#C47A3D' };
+  return "{ type: 'bar', data: { labels: " + J(places) + ", datasets: [{ data: " + J(idx.map(function (i) { return h[i]; })) +
+    ", backgroundColor: " + J(idx.map(function (i) { return colors[i]; })) + ", borderWidth: 0, datalabels: { labels: {" +
+    " place: { anchor: 'start', align: 'end', offset: 14, color: 'rgba(20,20,24,0.55)', font: { size: 72, weight: 'bold' }," +
+    " formatter: function (v, ctx) { return " + J(places) + "[ctx.dataIndex]; } }," +
+    " name: { anchor: 'end', align: 'end', offset: 8, color: '#FFFFFF', textAlign: 'center', font: { size: 24, weight: 'bold' }," +
+    " formatter: function (v, ctx) { return [" + J(names) + "[ctx.dataIndex], " + J(lines) + "[ctx.dataIndex]]; } } } } }] }," +
+    " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: 0 } }, legend: { display: false }," +
+    " title: { display: true, text: " + J([String(title).slice(0, 70), String(subtitle).slice(0, 90)]) + ", fontColor: '#FFFFFF', fontSize: 26, padding: 24 }," +
+    " scales: { xAxes: [{ display: false, barPercentage: 1.0, categoryPercentage: 0.94 }], yAxes: [{ display: false, ticks: { min: 0, max: 4.1 } }] }," +
+    " plugins: { datalabels: { clip: false } } } }";
+}
+function dcPodium_(title, subtitle, top) {
+  if (String(dcProps_().getProperty('DISCORD_IMAGE') || '1') === '0' || !top || !top.length) return null;
+  try {
+    const res = UrlFetchApp.fetch(DC_IMAGE_URL, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify({ version: '2', backgroundColor: '#2B2D31', width: 900, height: 500, devicePixelRatio: 2, format: 'png',
+        chart: dcPodiumChart_(title, subtitle, top) }) });
+    if (res.getResponseCode() !== 200) { dcLog_('kép', 'QuickChart HTTP ' + res.getResponseCode(), {}); return null; }
+    const b = res.getBlob();
+    if (String(b.getContentType()).indexOf('image/png') !== 0) return null;
+    return b.setName('dobogo.png');
+  } catch (err) { dcLog_('kép', String(err)); return null; }
+}
+
+// TOP ---------------------------------------------------------------------------------------------
+function dcTopScope_() { return String(dcProps_().getProperty('DISCORD_TOP_SCOPE') || 'track') === 'all' ? 'all' : 'track'; }
+function dcTopKey_(track, layout) { return 'dc_top_' + dcHash_(dcTopScope_() === 'all' ? '*' : track + '|' + layout); }
+function dcTopPayload_(track, layout, res) {
+  const all = track === '*';
+  const medal = ['🥇', '🥈', '🥉'];
+  const lines = res.top.slice(0, 5).map(function (e, i) {
+    return (medal[i] || ('**' + (i + 1) + '.**')) + ' **' + dcEsc_(e.name) + '** — **' + dcNum_(e.final) + '** pont\n' +
+      ' Line ' + dcNum_(e.line) + ' · Angle ' + dcNum_(e.angle) + ' · Stílus ' + dcNum_(e.style) + ' · ' + dcShortTime_(e.time) +
+      (e.car ? ' · ' + dcEsc_(e.car) : '') + (all ? ' · ' + dcEsc_(dcTrack_(e.track)) + (e.layout ? ' / ' + dcEsc_(e.layout) : '') : '');
+  });
+  const title = all ? '🏆 TOP 5 – minden pálya' : '🏆 TOP 5 – ' + dcTrack_(track) + (layout ? ' · ' + layout : '');
+  return {
+    embeds: [{
+      title: title.slice(0, 250),
+      description: (lines.join('\n') || 'Még nincs értékelhető futás.').slice(0, 4000),
+      color: 0xE8B923,
+      footer: { text: 'Pilótánként a legjobb futás – a pilóta saját gépének eredménye, szerveren, nullás és bírói levonás nélkül · ' +
+        res.drivers + ' pilóta, ' + res.runs + ' futás · CHT Drift Judge' },
+      timestamp: new Date().toISOString()
+    }]
+  };
+}
+// force: akkor is küldi, ha nem változott (kézi frissítés)
+function dcTopUpdate_(track, layout, force) {
+  const hook = dcHook_('top');
+  if (!hook) return 'nincs webhook';
+  const all = dcTopScope_() === 'all';
+  if (all) { track = '*'; layout = ''; }
+  const key = dcTopKey_(track, layout);
+  const st = dcState_(key) || {};
+  const res = top_({ track: all ? '*' : track, layout: layout, days: 0, n: 5 });
+  if (!res.ok) return 'hiba: ' + res.error;
+  const sig = dcHash_(res.top.map(function (e) { return [e.name, Math.round(e.final * 1000)]; }));
+  if (!force && st.sig === sig && st.id) return 'nem változott';
+  const payload = dcTopPayload_(track, layout, res);
+  const top3 = res.top.slice(0, 3).map(function (e) { return { name: e.name, line: dcNum_(e.final) + ' pont' }; });
+  const png = dcPodium_(payload.embeds[0].title.replace(/^🏆 /, ''), 'Minden idők legjobbjai · CHT Drift Judge', top3);
+  if (png) payload.embeds[0].image = { url: 'attachment://' + png.getName() };
+  const id = dcPublish_(hook, st.id, payload, png, 'TOP');
+  if (!id) return 'hiba';
+  const last = res.top[res.top.length - 1];
+  dcSetState_(key, { id: id, sig: sig, track: track, layout: layout, count: res.top.length, min: last ? last.final : 0, at: now_() });
+  return st.id === id ? 'szerkesztve' : 'elküldve';
+}
+// Egy futás után: csak ha bekerülhet a TOP 5-be (gyors előszűrés a tárolt 5. hely alapján).
+function dcAfterRun_(m) {
+  if (!dcHook_('top')) return '';
+  const s = m.summary || {};
+  if ((m.tag || 'futás') !== 'futás' || m.judgedBy || s.zero || !(Number(s.final) > 0)) return '';
+  if (m.mode !== 'online' && m.mode !== 'app') return '';
+  const track = runTrack_(m.track);
+  if (!track) return '';
+  const layout = String(m.layout || '').trim().slice(0, 80);
+  const st = dcState_(dcTopKey_(track, layout));
+  if (st && st.count >= 5 && Number(s.final) < Number(st.min)) return '';
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(20000)) return 'foglalt';
+  try { return dcTopUpdate_(track, layout, false); } finally { lock.releaseLock(); }
+}
+
+// Verseny --------------------------------------------------------------------------------------------
+function dcStageName_(e) { return e.stage || ''; }
+function dcEventPayload_(ev) {
+  const quali = (ev.quali && ev.quali.table) || [];
+  const st = ev.standings || [];
+  const medal = ['🥇', '🥈', '🥉'];
+  const head = [];
+  const name = String(ev.name || 'CHT verseny').slice(0, 120);
+  head.push('**Pálya:** ' + dcEsc_(dcTrack_(ev.track)) + (ev.layout ? ' · ' + dcEsc_(ev.layout) : '') + ' · ' + dcEsc_(String(ev.created || '').slice(0, 10)));
+  const body = [];
+  let status = '', done = false;
+  if (ev.phase === 'done') {
+    done = true;
+    status = 'Végeredmény';
+    st.filter(function (e) { return e.place && e.place <= 3; }).forEach(function (e) {
+      body.push(medal[e.place - 1] + ' **' + dcEsc_(e.name) + '** – ' + dcEsc_(dcStageName_(e)));
+    });
+    const rest = st.filter(function (e) { return !(e.place && e.place <= 3); });
+    if (rest.length) {
+      body.push('');
+      body.push('```');
+      rest.slice(0, 40).forEach(function (e) {
+        const pos = e.place ? (e.place + '.') : (e.range ? e.range + '.' : '–');
+        body.push((pos + '      ').slice(0, 7) + (dcPlain_(e.name) + '                         ').slice(0, 24) + ' ' + dcPlain_(e.out ? (e.why || 'kiesett') : e.stage) +
+          (e.quali && e.stage !== 'Kvalifikáció' ? ' (kvali ' + e.quali + '.)' : ''));
+      });
+      body.push('```');
+    }
+  } else if (ev.phase === 'bracket' && ev.bracket) {
+    const rounds = ev.bracket.rounds || [];
+    let current = null;
+    rounds.forEach(function (r) {
+      if (current) return;
+      (r.battles || []).forEach(function (b) { if (!current && b.a && b.b && !b.winner) current = r; });
+    });
+    status = 'Top ' + ev.bracket.size + (current ? ' · most: ' + current.name : '');
+    const decided = [];
+    rounds.forEach(function (r) {
+      (r.battles || []).forEach(function (b) {
+        if (b.winner && b.a && b.b) {
+          const w = b.winner === 'a' ? b.a : b.b, l = b.winner === 'a' ? b.b : b.a;
+          decided.push(r.name + ': **' + dcEsc_(w) + '** › ' + dcEsc_(l) + (b.omt ? ' (One More Time után)' : ''));
+        }
+      });
+    });
+    if (decided.length) { body.push('**Csaták**'); decided.slice(-12).forEach(function (x) { body.push(x); }); body.push(''); }
+    const alive = [];
+    const lost = {};
+    rounds.forEach(function (r) { (r.battles || []).forEach(function (b) { if (b.winner && b.a && b.b) lost[b.winner === 'a' ? b.b : b.a] = true; }); });
+    rounds.forEach(function (r) { (r.battles || []).forEach(function (b) { [b.a, b.b].forEach(function (n) { if (n && !lost[n] && alive.indexOf(n) < 0) alive.push(n); }); }); });
+    if (alive.length) body.push('**Még versenyben:** ' + alive.map(dcEsc_).join(', '));
+    const out = st.filter(function (e) { return e.stage !== 'Kvalifikáció' && (e.place || e.range); });
+    if (out.length) {
+      body.push('');
+      body.push('**Kiesett**');
+      out.forEach(function (e) { body.push((e.place ? e.place + '.' : e.range + '.') + ' ' + dcEsc_(e.name) + ' – ' + dcEsc_(e.stage)); });
+    }
+  } else {
+    const ok = quali.filter(function (q) { return q.status === 'ok'; });
+    status = 'Kvalifikáció · ' + ok.length + ' pilóta';
+    body.push('```');
+    quali.slice(0, 40).forEach(function (q) {
+      const b = q.best, s2 = q.second;
+      const v = function (r) { return r ? (r.zero ? 'nullás' : dcNum_(r.final)) : '–'; };
+      if (q.status === 'ok') body.push((q.place + '.     ').slice(0, 5) + (dcPlain_(q.name) + '                         ').slice(0, 24) + ' ' + (v(b) + '      ').slice(0, 7) + ' ' + v(s2));
+      else if (q.status === 'out') body.push('–    ' + (dcPlain_(q.name) + '                         ').slice(0, 24) + ' ' + dcPlain_(q.why || 'kiesett'));
+    });
+    body.push('```');
+  }
+  const payload = {
+    embeds: [{
+      title: ('🏁 ' + name + ' – ' + status).slice(0, 250),
+      description: (head.concat([''], body).join('\n')).slice(0, 4000),
+      color: done ? 0x57F287 : 0x5865F2,
+      footer: { text: 'CHT Drift Judge · ' + (done ? 'a verseny véget ért' : 'élő állás, frissül') + ' · ' + (ev.rev ? 'v' + ev.rev : '') },
+      timestamp: new Date().toISOString()
+    }]
+  };
+  return { payload: payload, done: done, top3: done ? st.filter(function (e) { return e.place && e.place <= 3; }).map(function (e) { return { name: e.name, line: e.stage }; }) : null };
+}
+function dcEventWorth_(ev) {
+  if (ev.phase === 'bracket' || ev.phase === 'done') return true;
+  const q = (ev.quali && ev.quali.table) || [];
+  return q.filter(function (x) { return x.status === 'ok'; }).length >= 2;
+}
+function dcEventUpdate_(ev, force) {
+  const hook = dcHook_('event');
+  if (!hook || !ev || !ev.id) return 'nincs webhook';
+  const key = 'dc_ev_' + String(ev.id).replace(/[^\w-]/g, '').slice(0, 40);
+  const st = dcState_(key) || {};
+  if (ev.discord === false) {
+    if (st.id) { dcSend_(hook, 'delete', st.id); dcSetState_(key, null); return 'törölve'; }
+    return 'kikapcsolva';
+  }
+  if (!force && !dcEventWorth_(ev)) return 'még nincs mit küldeni';
+  const r = dcEventPayload_(ev);
+  const sig = dcHash_([r.payload.embeds[0].title, r.payload.embeds[0].description]);
+  if (!force && st.sig === sig && st.id) return 'nem változott';
+  let png = null;
+  if (r.done && r.top3 && r.top3.length) {
+    png = dcPodium_(String(ev.name || 'CHT verseny') + ' – végeredmény', dcTrack_(ev.track) + (ev.layout ? ' · ' + ev.layout : '') + ' · ' + String(ev.created || '').slice(0, 10), r.top3);
+    if (png) r.payload.embeds[0].image = { url: 'attachment://' + png.getName() };
+  }
+  const id = dcPublish_(hook, st.id, r.payload, png, 'verseny');
+  if (!id) return 'hiba';
+  dcSetState_(key, { id: id, sig: sig, at: now_() });
+  return st.id === id ? 'szerkesztve' : 'elküldve';
+}
+function dcAfterEvent_(m) {
+  if (!dcHook_('event')) return '';
+  let ev;
+  try { ev = JSON.parse(String(m.eventText || '')); } catch (err) { return ''; }
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(20000)) return 'foglalt';
+  try { return dcEventUpdate_(ev, false); } finally { lock.releaseLock(); }
+}
+
+// Kezelés (olvasó kulccsal): ?key=…&action=discord&do=status | set&kind=top|event&url=… | test&kind=… |
+// top&track=…&layout=… | event&id=… | preview&kind=top&track=…&layout=… / preview&kind=event&id=…
+function discordAdmin_(p) {
+  const what = String(p.do || 'status');
+  const mask = function (u) { return u ? u.replace(/\/[\w-]+$/, '/…' + u.slice(-4)) : ''; };
+  if (what === 'status') {
+    const props = dcProps_().getProperties();
+    return { ok: true, top: mask(dcHook_('top')), event: mask(dcHook_('event')), scope: dcTopScope_(),
+      image: String(props.DISCORD_IMAGE || '1') !== '0', messages: Object.keys(props).filter(function (k) { return k.indexOf('dc_') === 0; }).length };
+  }
+  if (what === 'set') {
+    const kind = p.kind === 'event' ? 'event' : (p.kind === 'top' ? 'top' : '');
+    if (!kind) return { ok: false, error: 'kind' };
+    const url = String(p.url || '').trim();
+    if (url && !DC_HOOK_RE.test(url)) return { ok: false, error: 'ez nem Discord webhook cím' };
+    if (url) dcProps_().setProperty(kind === 'top' ? 'DISCORD_TOP' : 'DISCORD_EVENT', url);
+    else dcProps_().deleteProperty(kind === 'top' ? 'DISCORD_TOP' : 'DISCORD_EVENT');
+    return { ok: true, kind: kind, url: mask(url) };
+  }
+  if (what === 'scope') { dcProps_().setProperty('DISCORD_TOP_SCOPE', p.value === 'all' ? 'all' : 'track'); return { ok: true, scope: dcTopScope_() }; }
+  if (what === 'image') { dcProps_().setProperty('DISCORD_IMAGE', p.value === '0' ? '0' : '1'); return { ok: true }; }
+  if (what === 'test') {
+    const kind = p.kind === 'event' ? 'event' : 'top';
+    const hook = dcHook_(kind);
+    if (!hook) return { ok: false, error: 'nincs webhook' };
+    const r = dcSend_(hook, 'post', null, { content: '✅ CHT Drift Judge: ez a csatorna kapja ' + (kind === 'top' ? 'a TOP 5 listát.' : 'a verseny állását és végeredményét.') });
+    return { ok: r.code === 200, code: r.code, id: r.data && r.data.id };
+  }
+  if (what === 'top') {
+    const lock = LockService.getDocumentLock();
+    lock.waitLock(20000);
+    try { return { ok: true, result: dcTopUpdate_(runTrack_(p.track) || '*', String(p.layout || ''), true) }; } finally { lock.releaseLock(); }
+  }
+  if (what === 'event') {
+    const ev = eventLoad_(p.id);
+    if (!ev) return { ok: false, error: 'nincs ilyen verseny' };
+    const lock = LockService.getDocumentLock();
+    lock.waitLock(20000);
+    try { return { ok: true, result: dcEventUpdate_(ev, true) }; } finally { lock.releaseLock(); }
+  }
+  if (what === 'preview') {
+    if (p.kind === 'event') {
+      const ev = eventLoad_(p.id);
+      return ev ? { ok: true, payload: dcEventPayload_(ev) } : { ok: false, error: 'nincs ilyen verseny' };
+    }
+    const track = runTrack_(p.track) || '*';
+    const res = top_({ track: track, layout: String(p.layout || ''), days: 0, n: 5 });
+    return { ok: true, payload: dcTopPayload_(track, String(p.layout || ''), res), chart: dcPodiumChart_('TOP 5', 'előnézet', res.top.slice(0, 3).map(function (e) { return { name: e.name, line: dcNum_(e.final) + ' pont' }; })) };
+  }
+  return { ok: false, error: 'do' };
+}
+
+// Néző gépe – pilóta gépe (0.4.3, D51): ugyanarra a futásra a két mérés, zónánkénti eltéréssel.
+function pairs_(p) {
+  const sh = sheet_('Futások');
+  const last = sh.getLastRow();
+  if (last < 2) return { ok: true, pairs: [] };
+  const n = Math.min(last - 1, Math.max(50, Math.min(3000, Number(p.limit) || 1500)));
+  const rows = sh.getRange(last - n + 1, 1, n, SHEETS['Futások'].length).getValues();
+  const H = SHEETS['Futások'];
+  const col = function (name) { return H.indexOf(name); };
+  const since = p.since ? new Date(String(p.since)).getTime() : 0;
+  const recs = rows.map(function (r) {
+    let j = null;
+    try { j = JSON.parse(clean_(r[col('Eredmény (JSON, rövidítve)')]) || 'null'); } catch (err) { j = null; }
+    return { at: r[0] instanceof Date ? r[0].getTime() : new Date(r[0]).getTime(), tag: clean_(r[col('Típus')]), driver: clean_(r[col('Pilóta')]),
+      track: clean_(r[col('Pálya')]), final: Number(r[col('Pont')]), line: Number(r[col('Line')]), angle: Number(r[col('Angle')]),
+      style: Number(r[col('Stílus')]), zero: clean_(r[col('Nullás')]) === 'igen', judge: clean_(r[col('Bírálta (néző gépe)')]),
+      id: clean_(r[col('Futás ID')]), version: clean_(r[col('Verzió')]), res: j };
+  }).filter(function (x) { return x.at >= since && (!p.track || x.track === String(p.track)); });
+  const own = recs.filter(function (x) { return x.tag === 'futás'; });
+  const out = [];
+  recs.filter(function (x) { return x.tag === 'futás (néző gépén)'; }).forEach(function (s) {
+    let best = null, bd = 1e12;
+    own.forEach(function (o) { if (o.driver !== s.driver) return; const d = Math.abs(o.at - s.at); if (d < bd) { bd = d; best = o; } });
+    if (!best || bd > 60000) return;
+    const zones = [];
+    const za = best.res && best.res.zones || [], zb = s.res && s.res.zones || [];
+    za.forEach(function (a, i) {
+      const b = zb[i];
+      if (!b) return;
+      const d = Number(b.points) - Number(a.points);
+      if (Math.abs(d) >= 0.3) zones.push({ zone: a.type + (i + 1), d: Math.round(d * 100) / 100, line: [a.line, b.line], depth: [a.depth, b.depth] });
+    });
+    out.push({ at: Utilities.formatDate(new Date(s.at), TZ, 'yyyy-MM-dd HH:mm:ss'), driver: s.driver, judge: s.judge, version: s.version,
+      pilot: [best.final, best.line, best.angle, best.style, best.zero], spectator: [s.final, s.line, s.angle, s.style, s.zero],
+      d: Math.round((s.final - best.final) * 100) / 100, zones: zones, pilotRun: best.id, spectatorRun: s.id });
+  });
+  const ok = out.filter(function (x) { return !x.pilot[4] && !x.spectator[4]; });
+  const mean = ok.length ? ok.reduce(function (a, x) { return a + Math.abs(x.d); }, 0) / ok.length : 0;
+  return { ok: true, n: out.length, meanAbs: Math.round(mean * 100) / 100, pairs: out };
+}
+
 // Olvasás --------------------------------------------------------------------------------------------
 function rows_(name, limit) {
   const sh = sheet_(name);
@@ -478,14 +865,20 @@ function rows_(name, limit) {
   return vals.reverse().map(function (r) { const o = {}; head.forEach(function (h, i) { if (h) o[h] = r[i]; }); return o; });
 }
 
-function telemetry_(runId) {
+function telemetry_(runId, driver, judge) {
   const sh = sheet_('Futások');
   const last = sh.getLastRow();
   if (last >= 2) {
     const head = SHEETS['Futások'];
     const idCol = head.indexOf('Futás ID') + 1, fileCol = head.indexOf('Felvétel fájl') + 1;
+    const drCol = head.indexOf('Pilóta') + 1, jCol = head.indexOf('Bírálta (néző gépe)') + 1;
     const ids = sh.getRange(2, idCol, last - 1, 1).getValues();
+    // (0.4.3: before it two PCs started in the same second got the same run IDs – driver / judge tell them apart)
+    const drs = driver ? sh.getRange(2, drCol, last - 1, 1).getValues() : null;
+    const js = judge !== undefined && judge !== null ? sh.getRange(2, jCol, last - 1, 1).getValues() : null;
     for (let i = ids.length - 1; i >= 0; i--) {
+      if (drs && clean_(drs[i][0]) !== String(driver)) continue;
+      if (js && clean_(js[i][0]) !== String(judge)) continue;
       if (String(ids[i][0]) === String(runId)) {
         const fid = String(sh.getRange(i + 2, fileCol).getValue());
         if (fid) return loadFile_(fid).record;
@@ -544,7 +937,9 @@ function doGet(e) {
     if (p.action === 'debug') return out_({ ok: true, rows: rows_('Debug', limit) });
     if (p.action === 'sessions') return out_({ ok: true, rows: rows_('Belépések', limit) });
     if (p.action === 'roles_full') return out_({ ok: true, roles: rolesLatest_() });
-    if (p.action === 'telemetry') return out_({ ok: true, record: telemetry_(p.run) });
+    if (p.action === 'telemetry') return out_({ ok: true, record: p.file ? loadFile_(String(p.file)).record : telemetry_(p.run, p.driver, p.judge) });
+    if (p.action === 'pairs') return out_(pairs_(p));
+    if (p.action === 'discord') return out_(discordAdmin_(p));
     if (p.action === 'stats') return out_({ ok: true, stats: stats_() });
     return out_({ ok: true, pong: now_() });
   } catch (err) {

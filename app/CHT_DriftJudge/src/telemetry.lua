@@ -50,8 +50,23 @@ telemetry.remoteFix = true
 local remoteHist = {}
 local sideSign = nil -- +1 / −1: how car.side relates to localVelocity.x (learned from the cars)
 
+-- Front wheels of a remote car (0.4.3, D51). Its wheel contact points do not follow the steering: they
+-- stay where the hub is (e.g. 1.348 m forward, ±0.881 m to the side on an RX-8, whatever the steering),
+-- while on the pilot's own PC the contact patch of a steered wheel moves around the kingpin (in a 61°
+-- drift with 50° of counter-steer the outside front wheel 12 cm forward, the inside one 6 cm back and 8 cm
+-- in). A touch-and-go zone is scored by the front wheel's distance in steps (0.7 / 1.5 / 2.3 m), so these
+-- ~10 cm turned 100% into 66% on the judges' PCs (2026-12-01: 9 of 60 runs, −2.5…−4.2 points).
+-- Here the wheel angle comes from where the front axle is going (car velocity + yaw rate, at most
+-- maxAngle) and the contact point is turned around a pivot r inward and c forward of it (plus out:
+-- the patch sits a little outside the hub). On the 10 real pairs: 0.10 m too far → within ±0.03 m.
+telemetry.remoteWheelFix = true
+telemetry.remoteWheel = { r = 0.10, c = 0.05, out = 0.03, maxAngle = 50 }
+
+local function yawOf(look) return math.atan2(look.x, look.z) end
+
 local remoteVelocity
 -- lvx, lvz of a remote car from its positions (nil when there is not enough history yet).
+-- Also keeps the world velocity and the yaw rate in hist.kin for the front wheels (see above).
 function telemetry.fixRemote(car, t, hist, lv)
   lv = lv or car.localVelocity
   hist.pts = hist.pts or {}
@@ -85,18 +100,61 @@ remoteVelocity = function(car, t, hist)
     hist.pts = h
     last = nil
   end
-  if not last or t > last.t + 1e-6 then h[#h + 1] = { t = t, x = p.x, z = p.z } end
+  local look, side = car.look, car.side
+  local yaw = yawOf(look)
+  if not last or t > last.t + 1e-6 then h[#h + 1] = { t = t, x = p.x, z = p.z, yaw = yaw } end
   local W = telemetry.remoteWindow
   while #h > 2 and t - h[2].t >= W do table.remove(h, 1) end
   local a = h[1]
   local dt = t - a.t
+  hist.kin = nil
   if dt < 0.02 or dt > W * 3 then return nil end
   local vx, vz = (p.x - a.x) / dt, (p.z - a.z) / dt
-  local look, side = car.look, car.side
   local ll = math.sqrt(look.x * look.x + look.z * look.z)
   local sl = math.sqrt(side.x * side.x + side.z * side.z)
   if ll < 0.1 or sl < 0.1 then return nil end
+  local dyaw = yaw - (a.yaw or yaw)
+  while dyaw > math.pi do dyaw = dyaw - 2 * math.pi end
+  while dyaw < -math.pi do dyaw = dyaw + 2 * math.pi end
+  hist.kin = { t = t, vx = vx, vz = vz, w = dyaw / dt }
   return (vx * side.x + vz * side.z) / sl, (vx * look.x + vz * look.z) / ll
+end
+
+-- Moves the two front wheel points of a remote car (sample fields w0, w1) to where the contact patches
+-- of the steered wheels are (see telemetry.remoteWheel above). kin = { vx, vz, w } or nil (then only the
+-- static outward offset). Returns the wheel angle used (degrees, + = towards the car's left side).
+function telemetry.fixRemoteWheels(s, car, kin)
+  local look = car.look
+  local ll = math.sqrt(look.x * look.x + look.z * look.z)
+  if ll < 0.1 then return nil end
+  local lx, lz = look.x / ll, look.z / ll
+  local P = telemetry.remoteWheel
+  local mx = math.rad(P.maxAngle or 50)
+  local d = 0
+  local px, pz = s.px, s.pz
+  for i = 0, 1 do
+    local kx, kz = 'w' .. i .. 'x', 'w' .. i .. 'z'
+    local x, z = s[kx], s[kz]
+    if x then
+      local hf = (x - px) * lx + (z - pz) * lz
+      local hs = (x - px) * lz - (z - pz) * lx
+      local sg = hs >= 0 and 1 or -1
+      d = 0
+      if kin then
+        local vf = kin.vx * lx + kin.vz * lz
+        local vs = kin.vx * lz - kin.vz * lx
+        d = math.atan2(vs + hf * kin.w, math.max(0.5, vf))
+        if d > mx then d = mx elseif d < -mx then d = -mx end
+      end
+      local f0, s0 = -P.c, sg * P.r
+      local cd, sd = math.cos(d), math.sin(d)
+      local df = f0 * cd - s0 * sd - f0
+      local ds = f0 * sd + s0 * cd - s0 + sg * P.out
+      s[kx] = x + df * lx + ds * lz
+      s[kz] = z + df * lz - ds * lx
+    end
+  end
+  return math.deg(d)
 end
 
 -- Builds a sample for car `car` (ac.StateCar) at time `t` (seconds).
@@ -104,6 +162,7 @@ end
 -- (the tandem tracker) does not take the reset / jump flags away from the main one.
 function telemetry.sample(car, t, own)
   local s = { t = t }
+  local remoteKin = false
   local p = car.position
   s.px, s.py, s.pz = p.x, p.y, p.z
   local lv = car.localVelocity
@@ -123,6 +182,9 @@ function telemetry.sample(car, t, own)
       s.nvx, s.nvz = lv.x, lv.z
       s.lvx, s.lvz = x, z
     end
+    remoteKin = hist.kin
+  else
+    remoteKin = false
   end
   s.spd = car.speedKmh
   s.steer = car.steer
@@ -197,6 +259,9 @@ function telemetry.sample(car, t, own)
     end
   end
   s.sg, s.sv, s.se, s.wfb = sg, sv, se, fb
+  if remoteKin ~= false and telemetry.remoteWheelFix then
+    telemetry.fixRemoteWheels(s, car, remoteKin or nil)
+  end
   s.clutch = car.clutch
   s.dslip = telemetry.drivenSlip(car)
 

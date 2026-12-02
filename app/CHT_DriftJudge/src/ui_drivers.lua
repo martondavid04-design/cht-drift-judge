@@ -35,6 +35,44 @@ local function finalOf(app, r)
   return math.max(0, num(r.final) - (d and num(d.amount) or 0)), d and num(d.amount) or 0
 end
 
+-- '2026.12.01. 19:53:01' → seconds (only for comparing two times of this PC), or nil
+local function secs(t)
+  local y, mo, d, h, mi, se = tostring(t or ''):match('^(%d+)%.(%d+)%.(%d+)%.%s+(%d+):(%d+):(%d+)')
+  if not y then return nil end
+  return ((((tonumber(y) * 12 + tonumber(mo)) * 31 + tonumber(d)) * 24 + tonumber(h)) * 60 + tonumber(mi)) * 60 + tonumber(se)
+end
+D.secs = secs
+
+-- 0.4.3 (D51): a run scored on this PC while following the car (spectator / judge) next to the same run
+-- as the pilot's own PC measured it (arrived within 20 s): the difference by part (Line / Angle / Style)
+-- and in the faults – so a judge sees at once where the two measurements differ.
+function D.pairRuns(d)
+  local pilots = {}
+  for _, r in ipairs(d.runs) do if r.source == 'pilot' then pilots[#pilots + 1] = r end end
+  local used = {}
+  for _, r in ipairs(d.runs) do
+    if r.source == 'local' and r.spectated then
+      local ts, best, bd = secs(r.time), nil, 21
+      if ts then
+        for _, q in ipairs(pilots) do
+          local tq = secs(q.time)
+          if tq and not used[q] and math.abs(tq - ts) < bd then best, bd = q, math.abs(tq - ts) end
+        end
+      end
+      if best then
+        used[best] = true
+        r.pair = best
+        r.diff = {
+          final = (r.zero and 0 or num(r.final)) - (best.zero and 0 or num(best.final)),
+          line = num(r.line) - num(best.line), angle = num(r.angle) - num(best.angle), style = num(r.style) - num(best.style),
+          oneWheel = num(r.oneWheel) - num(best.oneWheel), twoWheel = num(r.twoWheel) - num(best.twoWheel),
+          zero = (r.zero == true) ~= (best.zero == true),
+        }
+      end
+    end
+  end
+end
+
 -- All drivers with their runs for the current layout (or all layouts), ranked.
 -- opts (0.4.0, the Verseny tab): { layout = name, allLayouts = bool } instead of the tab's own filters.
 function D.collect(app, opts)
@@ -98,6 +136,7 @@ function D.collect(app, opts)
   end
   for _, d in ipairs(list) do
     table.sort(d.runs, function(a, b) return tostring(a.time or '') > tostring(b.time or '') end)
+    D.pairRuns(d)
     local pilot = {}
     for _, r in ipairs(d.runs) do if r.source == 'pilot' then pilot[#pilot + 1] = r end end
     -- the ranking uses the pilot's own results when there are any, else the ones scored here
@@ -225,6 +264,19 @@ local function driverRuns(app, d)
     U.text(r.zero and tostring(r.zeroReason or '') or string.format('Line %s · Angle %s · Stílus %s', U.t1(r.line), U.t1(r.angle), U.t1(r.style)), 12, U.col.dim)
     ui.sameLine(640)
     U.text(faults(r), 12, U.col.dim)
+    if r.diff then
+      local df = r.diff
+      local big = math.abs(df.final) >= 1 or df.zero
+      ui.sameLine(760)
+      U.text(df.zero and 'Δ nullás csak az egyiken' or string.format('Δ %+.1f', df.final), 12, big and U.col.orange or U.col.dim, big)
+      if ui.itemHovered() then
+        local lines = { string.format('Ugyanez a futás a pilóta gépén: %s (%s)', scoreStr(app, r.pair), tostring(r.pair.time or '')),
+          string.format('Eltérés ezen a gépen: Line %+.1f · Angle %+.1f · Stílus %+.1f', df.line, df.angle, df.style) }
+        if df.oneWheel ~= 0 or df.twoWheel ~= 0 then lines[#lines + 1] = string.format('Pályaelhagyás: egykerekes %+d, kétkerekes %+d', df.oneWheel, df.twoWheel) end
+        lines[#lines + 1] = 'A hivatalos a pilóta gépének eredménye (a rangsor is azt használja). Távoli autónál a kerekek helye és a felület becsült, ezért kis eltérés várható; nagyobbnál a futás felvétele a táblázatban van.'
+        ui.setTooltip(table.concat(lines, '\n'))
+      end
+    end
     -- the judge's deduction (A16), also for the results sent by the pilots
     local key = deductionKey(r)
     local ded = app.getDeduction and app.getDeduction(key) or {}
