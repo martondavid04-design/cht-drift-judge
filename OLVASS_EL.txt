@@ -56,6 +56,13 @@ TARTALOM
     szavaznak / továbbjut: …”. Minden változáskor frissül (az ágrajz-kép csak akkor készül újra, ha
     egy csata eldőlt). Az üzenet már a kvalifikáció elején megjelenik. T107.
 
+  • JAVÍTÁS (2026-12-02 este, csak a táblázat scriptje): a FACEBOOK-KÉP eddig nem készült el – a
+    QuickChart HTTP 400-at adott, mert a 4–8. helyet egy rajzoló bővítmény írta volna ki, amit a QuickChart
+    nem futtat. Most a 4–8. hely egy csak-feliratos tengelyen van a dobogó alatt, a betűk a nagyobb
+    (1080 px-es) képhez nagyobbak. A végeredmény Discord-üzenetéhez és a játék „Facebook-kép” gombjához
+    is ez kell: a scriptet újra kell telepíteni (új változat). A Discord-üzenetek mindegyikét élesben
+    kipróbáltuk (példák egy próbacsatornán). T94.
+
   Az új ötletek (a válasz Igen volt):
   • F42 3D VISSZAJÁTSZÁS: Eredmény fül → „3D visszajátszás” – a futás a pályán: az autó körvonala megy
     a mért vonalon (a nyom a szög szerint színezve, fölötte a szög, a sebesség és a zóna pontja, amiben
@@ -1468,9 +1475,10 @@ T93 – Discord: új pályacsúcs, ágrajz-kép, bejelentés, pályanév (0.5.0,
   Elvárt: bejelentő üzenet (név, a pálya szép nevével, kezdés); a verseny-üzenetben az ágrajz képként;
   új 1. helynél rövid külön „Új pályacsúcs” üzenet.
 
-T94 – Facebook-kép (0.5.0, F22; a weboldal 0.5.1 óta nincs)
+T94 – Facebook-kép (0.5.0, F22; a weboldal 0.5.1 óta nincs; javítva 2026-12-02 este)
   Lépések: egy befejezett próbaverseny Végeredmény nézete → „Facebook-kép”.
-  Elvárt: a böngészőben a négyzetes kép (dobogó, 4–8., a verseny neve; logó, ha meg van adva).
+  Elvárt: a böngészőben a négyzetes kép (dobogó, alatta a 4–8. hely, a verseny neve; logó, ha meg van
+  adva). A verseny végeredmény-üzenetéhez is csatolva van (facebook.png).
 
 T95 – Heti összefoglaló (0.5.0, F26)
   Lépések: hétfőn 8 óra után menjen valaki egy futást.

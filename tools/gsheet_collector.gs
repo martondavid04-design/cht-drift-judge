@@ -605,31 +605,34 @@ function dcPublish_(hook, msgId, payload, png, where) {
 }
 
 // Dobogó-kép (Chart.js a QuickChart-on). top: [{ name, line }] az 1., 2., 3. helyezett. Hiba esetén null.
+// extra: the 4th–8th place under the podium (the Facebook picture). QuickChart does not run drawing plugins
+// (afterDraw gets no canvas – the picture failed with HTTP 400 until 0.5.2), so the list is the label of a second,
+// label-only x axis: one multi-line label in the middle, under the 1st place.
 function dcPodiumChart_(title, subtitle, top, extra) {
   const idx = [1, 0, 2].filter(function (i) { return top[i]; });
   const J = function (v) { return JSON.stringify(v); };
+  const list = (extra || []).map(function (x) { return String(x).slice(0, 48); }).slice(0, 8);
+  const k = list.length ? 1.2 : 1;   // the square Facebook picture is 1080 wide (the Discord one 900): bigger letters
   const names = idx.map(function (i) { return String(top[i].name).slice(0, 32); });
   const lines = idx.map(function (i) { return String(top[i].line || '').slice(0, 40); });
   const places = idx.map(function (i) { return String(i + 1); });
   const h = { 0: 3.0, 1: 2.25, 2: 1.6 };
   const colors = { 0: '#E8B923', 1: '#B8C1CB', 2: '#C47A3D' };
   // a long name gets a smaller font, so it stays above its own step
-  const fs = names.map(function (n) { return n.length > 22 ? 16 : (n.length > 18 ? 19 : (n.length > 14 ? 21 : 24)); });
+  const fs = names.map(function (n) { return Math.round(k * (n.length > 22 ? 16 : (n.length > 18 ? 19 : (n.length > 14 ? 21 : 24)))); });
+  const xAxes = "[{ id: 'p', display: false, barPercentage: 1.0, categoryPercentage: 0.94 }" +
+    (list.length ? ", { id: 'list', type: 'category', position: 'bottom', labels: " + J(['', list, '']) + ", gridLines: { display: false, drawBorder: false }," +
+      " ticks: { fontColor: '#FFFFFF', fontSize: 30, fontStyle: 'bold', lineHeight: 1.5, autoSkip: false, maxRotation: 0, minRotation: 0, padding: 24 } }" : '') + "]";
   return "{ type: 'bar', data: { labels: " + J(places) + ", datasets: [{ data: " + J(idx.map(function (i) { return h[i]; })) +
-    ", backgroundColor: " + J(idx.map(function (i) { return colors[i]; })) + ", borderWidth: 0, datalabels: { labels: {" +
-    " place: { anchor: 'start', align: 'end', offset: 14, color: 'rgba(20,20,24,0.55)', font: { size: 72, weight: 'bold' }," +
+    ", backgroundColor: " + J(idx.map(function (i) { return colors[i]; })) + ", borderWidth: 0, xAxisID: 'p', datalabels: { labels: {" +
+    " place: { anchor: 'start', align: 'end', offset: 14, color: 'rgba(20,20,24,0.55)', font: { size: " + Math.round(72 * k) + ", weight: 'bold' }," +
     " formatter: function (v, ctx) { return " + J(places) + "[ctx.dataIndex]; } }," +
     " name: { anchor: 'end', align: 'end', offset: 8, color: '#FFFFFF', textAlign: 'center', font: function (ctx) { return { size: " + J(fs) + "[ctx.dataIndex], weight: 'bold' }; }," +
     " formatter: function (v, ctx) { return [" + J(names) + "[ctx.dataIndex], " + J(lines) + "[ctx.dataIndex]]; } } } } }] }," +
-    " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: " + (extra && extra.length ? 50 + extra.length * 46 : 0) + " } }, legend: { display: false }," +
-    " title: { display: true, text: " + J([String(title).slice(0, 70), String(subtitle).slice(0, 90)]) + ", fontColor: '#FFFFFF', fontSize: 26, padding: 24 }," +
-    " scales: { xAxes: [{ display: false, barPercentage: 1.0, categoryPercentage: 0.94 }], yAxes: [{ display: false, ticks: { min: 0, max: 4.1 } }] }," +
-    " plugins: { datalabels: { clip: false } } }" +
-    // 0.5.0 (F22): the 4th–8th place under the podium (the Facebook picture)
-    (extra && extra.length ? ", plugins: [{ afterDraw: function (chart) { var c = chart.ctx; var L = " + J(extra.map(function (x) { return String(x).slice(0, 48); })) +
-      "; c.save(); c.fillStyle = '#FFFFFF'; c.textAlign = 'center'; c.font = 'bold 30px sans-serif';" +
-      " for (var i = 0; i < L.length; i++) { c.fillText(L[i], chart.width / 2, chart.height - 30 - (L.length - 1 - i) * 46); } c.restore(); } }]" : '') +
-    " }";
+    " options: { layout: { padding: { top: 10, left: 50, right: 50, bottom: " + (list.length ? 30 : 0) + " } }, legend: { display: false }," +
+    " title: { display: true, text: " + J([String(title).slice(0, 70), String(subtitle).slice(0, 90)]) + ", fontColor: '#FFFFFF', fontSize: " + Math.round(26 * k) + ", padding: 24 }," +
+    " scales: { xAxes: " + xAxes + ", yAxes: [{ display: false, ticks: { min: 0, max: 4.1 } }] }," +
+    " plugins: { datalabels: { clip: false } } } }";
 }
 function dcPodium_(title, subtitle, top) {
   if (String(dcProps_().getProperty('DISCORD_IMAGE') || '1') === '0' || !top || !top.length) return null;

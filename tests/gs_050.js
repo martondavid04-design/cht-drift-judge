@@ -208,7 +208,11 @@ check(names2.join() === 'dobogo.png,facebook.png,agrajz.png', 'végeredmény: do
 const fbReq = requests.slice(rq0).filter((x) => x.url === 'https://quickchart.io/chart/create').pop();
 const fbBody = JSON.parse(fbReq.payload);
 const ch = new Function('return ' + fbBody.chart)();
-check(fbBody.width === 1080 && fbBody.height === 1080 && typeof ch.plugins[0].afterDraw === 'function', 'Facebook-kép: 1080×1080, alatta a 4–8. hely (afterDraw)');
+const listAxis = ch.options.scales.xAxes.filter((a) => a.id === 'list')[0];
+check(fbBody.width === 1080 && fbBody.height === 1080 && listAxis && Array.isArray(listAxis.labels[1]) && /^4\. \S/.test(listAxis.labels[1][0]),
+  'Facebook-kép: 1080×1080, alatta a 4–8. hely (egy csak-felirat tengely középső, többsoros felirata)');
+check(!ch.plugins || !Array.isArray(ch.plugins), 'Facebook-kép: nincs rajzoló bővítmény (a QuickChart nem futtatja – 0.5.1-ig HTTP 400 lett)');
+check(ch.data.datasets[0].xAxisID === 'p' && ch.options.scales.xAxes[0].id === 'p' && ch.options.scales.xAxes[0].display === false, 'Facebook-kép: a dobogó a saját (rejtett) tengelyén marad');
 const wm = requests.slice(rq0).filter((x) => x.url === 'https://quickchart.io/watermark').pop();
 check(wm && JSON.parse(wm.payload).markImageUrl === props.LOGO_URL && JSON.parse(wm.payload).mainImageUrl.indexOf('/chart/render/') > 0, 'logóval (LOGO_URL): a QuickChart vízjel-funkciója teszi rá');
 const fu = G.fbImageUrl_(ev.id);
