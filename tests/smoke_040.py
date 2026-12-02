@@ -5,6 +5,7 @@ broadcaster HUD and the Verseny tab.
 Run: python3 tests/smoke_040.py   (after python3 tools/build.py)
 """
 import json
+import re
 import math
 import os
 import sys
@@ -562,7 +563,7 @@ def broadcast_app_window():
     g.script.windowBroadcast(0.016)
     check(not errors(g), 'a „CHT Közvetítő HUD” ablak (kvalifikáció) hiba nélkül')
     manifest = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app', 'CHT_DriftJudge', 'manifest.ini'), encoding='utf-8').read()
-    check('FUNCTION_MAIN = windowBroadcast' in manifest and 'VERSION = 0.4.' in manifest, 'manifest: közvetítő ablak, 0.4.x')
+    check('FUNCTION_MAIN = windowBroadcast' in manifest and re.search(r'VERSION = 0\.[45]\.', manifest) is not None, 'manifest: közvetítő ablak, 0.4.x / 0.5.x')
 
 
 if __name__ == '__main__':

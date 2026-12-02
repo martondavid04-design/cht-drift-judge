@@ -1,9 +1,12 @@
-CHT DRIFT JUDGE – 0.4.3 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés, Discord)
+CHT DRIFT JUDGE – 0.5.0 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés, Discord, bajnokság)
 CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.4.3-ban (Discord: TOP 5 és a jelenlegi verseny dobogó-képpel; Állás / Végeredmény nézet;
+  0. Új a 0.5.0-ban (mindenki ugyanazt a pontot látja; két tizedes; az elfogadott ötletek F01–F41:
+     verseny-ellenőrzés, kvali-sorrend, hívás a rajthoz, bajnokság, bírói eszközök, közvetítés,
+     Discord-képek, eredmény-weboldal, edzés: egyéni csúcs, szellemvonal, statisztika, tandem edzés;
+     angol felület), a 0.4.3-ban (Discord: TOP 5 és a jelenlegi verseny dobogó-képpel; Állás / Végeredmény nézet;
      a néző gépén a touch and go is egyezik a pilótáéval), a 0.4.2-ben (a néző / bíró gépén is a
      pilóta gépével egyező pont; TOP 5 lista, ami a szerver
      újraindítása után is megmarad; kisebb szerkesztőpontok; minimális tempó gyorsgombok; javítás:
@@ -25,13 +28,110 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T83)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T101)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
 
 
-0. ÚJ A 0.4.3-BAN (a kérdések válaszai alapján, 2026-12-02)
+0. ÚJ A 0.5.0-BAN (a válaszok alapján, 2026-12-02)
+--------------------------------------------------
+  • MINDENKI UGYANAZT A PONTOT LÁTJA („A bírók a versenyzők nem ugyanazt látják pontba, mindenki
+    ugyanazt az eredményt kapja”): a futás hivatalos pontja a pilóta saját gépéé (minden képkockával,
+    a valódi kerékhelyekkel mér). A bíró / néző / közvetítő gépe továbbra is méri a kamerával követett
+    autót, de amint megjön a pilóta gépének eredménye (pár másodperc), mindenhol azt mutatja: HUD,
+    Eredmény fül („Hivatalos eredmény (a pilóta gépe)”), Futások („pont ✓”), Versenyzők fül, közvetítés.
+    Amíg nem jön meg: „ez a gép – vár a pilóta gépének eredményére”; ha nem jön meg (régi program a
+    pilótánál), marad a saját mérés, „ez a gép mérte” jelöléssel. Az Eredmény fül részletei (zónák,
+    térkép) továbbra is a saját mérésből vannak – alatta, ha eltér, „Eltérés ezen a gépen”. T84.
+  • KÉT TIZEDES, KEREKÍTÉS NÉLKÜL („a fő táblában kerekíti a pontszámot 0,1-re, csak a valósat írja”):
+    a pontok mindenhol két tizedessel, a valós értékkel látszanak (HUD, Versenyzők, TOP 5, Futások,
+    közvetítés, Discord, weboldal). Eddig a tizedekre vágta le. T84.
+
+  A verseny (versenyigazgató):
+  • F01 ELLENŐRZÉS A VERSENY ELŐTT: a Verseny fül tetején egy lenyitható lista zöld / piros jelekkel –
+    üzenetek a gépek között, mindenkinél ugyanaz a pályaterv és programverzió, minden pilótánál fut a
+    program, bírók fent (legalább a döntéshez kellő szám), közvetítő, pilotScores = 0, REQUIRED = 1,
+    Discord, bajnokság. T85.
+  • F02 PÁLYATERV-EGYEZÉS: minden gép elküldi, melyik pályatervet (és melyik változatát) használja; a
+    Versenyzők fülön piros „más pályaterv” (és „régi program”) jelzés annál, akinél más van. T85.
+  • F04 KVALI-SORREND: Verseny fül → Kvalifikáció → „Kvali-sorrend sorsolása” (a fent lévő pilóták,
+    bírók és közvetítő nélkül); fel / le mozgatható, törölhető. A közvetítésen és a pilóták
+    képernyőjén „Most / Készül”; aki lefutotta a köreit (2, 3. eséllyel 3), után magától jön a
+    következő. T86.
+  • F05 HÍVÁS A RAJTHOZ: „Hívás” gomb – a pilóta képernyőjén nagy „TE JÖSSZ!” (tandemben „TE JÖSSZ –
+    LEAD / CHASE”), a következőén „KÉSZÜLJ”; „3-2-1” gomb: visszaszámlálás, majd „RAJT!”. Élesítéskor
+    magától is megy (Beállítások: „Hívás magától”). T86.
+  • F06 BAJNOKSÁG: új versenynél (vagy a Verseny fül → Beállítások → Bajnokság) a bajnokság neve és a
+    forduló. Pontok a helyezésért: 1. 100, 2. 88, 3. 81, 4. 75, 5–8. 69–66, 9–16. 50–43, 17–32.
+    32–17, csak kvalifikáció 10; kvali 1–3. +3 / +2 / +1. A „Bajnokság” nézet és Discord-üzenet a
+    befejezett fordulók összegével (a közös táblázat számolja). Ha más pontrendszer kell, írjátok
+    meg. T88.
+  • F08 ÉRVÉNYES / NULLÁS A PILÓTÁNAK: versenyen (rejtett pontoknál is) a futás végén nagy felirat:
+    „ÉRVÉNYES FUTÁS” vagy „NULLÁS KÖR” és az ok – pontszám nélkül. T87.
+
+  Bíróknak:
+  • F09 KAMERA MAGÁTÓL: élesítéskor az 1. kijelölt bíró kamerája a leadre, a 2.-é a chase-re vált
+    (A13); kikapcsolható (Beállítások → „Kamera magától a csatára”). F18: a közvetítő gépe a leadre.
+    T89.
+  • F10 LEVONÁS-OKOK: a levonás mezője alatt gombok (korai szögvesztés, vonal, lassítás a zöldben,
+    késői indítás, kontakt, túl messze (chase), korrekció, pályaelhagyás) – a megjegyzéshez fűzik, a
+    pontot továbbra is a bíró írja be. T90.
+  • F11 SZAVAZÁS-EMLÉKEZTETŐ: ha 20 mp után sincs meg minden szavazat, a bíró gépén villog a gomb, a
+    versenyigazgató látja, ki hiányzik (és beírhatja helyette, ha szóban mondta). T90.
+  • F12 NYOMVONALAK: a tandem futás után a lead (kék) és a chase (lila) útvonala a pályán a következő
+    futás indulásáig. T91.
+  • F13 VISSZAJÁTSZÁS: a csata nézetben „Visszajátszás (a futás eleje)” – az AC visszajátszása a futás
+    elejére ugrik, „Vissza élőbe”. Csak a telepített appban: a CSP az online scriptnek nem engedi. T91.
+
+  Közvetítés:
+  • F15 PONTKÁRTYA: kvali-futás után 8 mp-re nagy kártya – pont, Line / Angle / Stílus sávval, zónánként
+    színes jelölés, helyezés a kvaliban. F16: futás közben élő pontszámláló (a zónákban gyűlik). T92.
+  • F19 ÉLŐ KÖZELSÉG: a chase gépe futás közben is küldi a közelséget (a hivatalos méréssel egyezőt),
+    a közvetítői HUD ezt mutatja („a chase gépéről”). T92.
+  • F20 TOP 5 A KÖZVETÍTÉSEN: bal oldalt lent (Automatikus: ha nincs verseny; Mindig; Soha), és egy
+    nagy „TOP 5” kép, amit a versenyigazgató választhat. T92.
+
+  Discord és a közös táblázat (a táblázat scriptje küldi):
+  • F21 ÚJ PÁLYACSÚCS: új 1. helynél a TOP-üzenet szerkesztése mellett egy rövid külön üzenet is megy
+    (a szerkesztésről a Discord nem értesít). F25: a pálya szép neve (pl. „Slovakia Ring”) az
+    azonosító helyett. T93.
+  • F23 ÁGRAJZ KÉPKÉNT a verseny-üzenetben, a szöveges csaták mellett. F24: VERSENY-BEJELENTŐ –
+    „Új verseny”-nél „Bejelentés Discordra” pipa (név, pálya, kezdés, bajnokság), vagy később a gombbal.
+    T93.
+  • F22 FACEBOOK-KÉP: a Végeredmény nézetben „Facebook-kép” – négyzetes kép (dobogó, 4–8. hely, a
+    verseny neve, a CHT logó) a böngészőben, letölthető. A logóhoz egy kép webcíme kell (küldjétek el).
+    T94.
+  • F28 EREDMÉNY-WEBOLDAL: „Weboldal” gomb (Verseny fül, Versenyzők → TOP) – a közös táblázat oldala:
+    versenyek dobogóval, bajnokságok, pályacsúcsok autónként, pilóták saját oldala. Linkje:
+    https://script.google.com/macros/s/AKfycbxOxMCb5AuRvyurK3WEewwNGOe-Ph2O0sSQyPVNW50lKvSznnlXSnU1fc7qmadBkmmasA/exec?page=home
+    T94.
+  • F26 HETI ÖSSZEFOGLALÓ: hétfőn 8 óra után az első beérkező futás indítja: a hét legjobb futásai,
+    hány futás volt, ki javított a legtöbbet (a TOP csatornára). Új engedély nem kellett hozzá. T95.
+
+  Pilótáknak (edzés):
+  • F29 „ÚJ EGYÉNI CSÚCS!” a futás végén, ha jobb az eddigi legjobbodnál ezen a pályaterven. T96.
+  • F30 SZELLEMVONAL: a legjobb futásod nyomvonala a pályán, a szög szerint színezve (piros → zöld);
+    Beállítások → „Szellemvonal”, az Eredmény fülön törölhető. T96.
+  • F31 ZÓNÁNKÉNTI STATISZTIKA: Eredmény fül → „Edzés: zónák az utolsó 10 futásban” – átlag, legjobb,
+    mennyit vesztesz; elöl az, ahol a legtöbbet. T97.
+  • F32 ÖSSZEVETÉS: Eredmény fül → „Összevetés grafikonon” – a szög és a sebesség a pálya mentén, a
+    saját legjobbaddal vagy a pálya TOP 1 futásával (a közös táblázatból). T97.
+  • F34 TOP AUTÓNKÉNT: a Versenyzők fül TOP 5-je szűrhető autóra (a weboldalon is). T98.
+  • F35 TANDEM EDZÉS verseny nélkül: Élő fül → „Tandem edzés” – válaszd a másik autót (ő a lead vagy
+    te), és minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktust. T99.
+  • F40 TESZT JELÖLÉSE: Élő fül → „Teszt jelölése” (pl. T84) – a következő futások mellé ez kerül, a
+    táblázatban a „Teszt” oszlopban. Kérjük, a tesztekhez használjátok! T100.
+  • F41 ANGOL FELÜLET: a fő ablak felső sorában „EN” / „HU” gomb (vagy Beállítások → Megjelenítés →
+    „Nyelv / Language”). A feliratok a kirajzoláskor fordulnak: a mentett futások, a táblázat, a
+    Discord-üzenetek és a többi gép magyar marad, a gépek között nincs különbség. T101.
+
+  Nem lett belőle (a válasz Nem volt): F03 nevezési lista, F07 kategóriák, F14 döntés indoklása,
+  F27 Challonge közvetlenül, F33 hangjelzés, F36 zóna másolása, F37 pályaszél az AI-vonalból, F38
+  pályaterv-javaslat, F39 hibajelentés gomb. F17 (Streamlabs böngészőforrás) még válaszra vár.
+
+
+ÚJ A 0.4.3-BAN (a kérdések válaszai alapján, 2026-12-02)
 -------------------------------------------------------------
   • DISCORD (B05: „Legyen egy toplista, ami a valaha volt legjobb 5-öt mutatja folyamatos frissítéssel.
     Legyen külön egy jelenlegi kör, az adott kört ki nyerte és ki hányadik volt. Csinálj webhookot.
@@ -1256,6 +1356,93 @@ T83 – Versenyzők fül: Δ (0.4.3)
   Lépések: bíróként kövessetek egy pilótát 3 futáson át; Versenyzők fül → a pilóta ▸ gombja.
   Elvárt: a „ez a gép (néző)” sorok mellett „Δ …” (narancs, ha legalább 1 pont), ráállva a pilóta
   gépének pontja és az eltérés részpontonként.
+
+T84 – Mindenki ugyanazt a pontot látja, két tizedes (0.5.0; 2 gép: pilóta + bíró)
+  Lépések: Teszt jelölése: T84 mindkét gépen. A pilóta menjen 5 futást, a bíró kövesse a kamerával.
+  Elvárt: a bíró gépén pár másodperc múlva a HUD-on, az Eredmény fülön („Hivatalos eredmény (a pilóta
+  gépe)”), a Futások között („pont ✓”) és a Versenyzők fülön ugyanaz a pont, mint a pilóta gépén –
+  két tizedessel (pl. 83.47, nem 83.4). Írjátok fel, ha bárhol más szám látszik.
+
+T85 – Ellenőrzés a verseny előtt, pályaterv-egyezés (0.5.0, F01, F02; 3+ gép)
+  Lépések: versenyigazgatóként Verseny fül → „Ellenőrzés a verseny előtt” lenyitása. Egy pilóta
+  töltsön be egy másik pályatervet (Pálya fül), majd vissza.
+  Elvárt: a lista sorai zöldek / pirosak a valóság szerint; a más pályatervnél a Versenyzők fülön
+  piros „más pályaterv”, az ellenőrzésben „Pályaterv mindenkinél ugyanaz” piros, visszatöltés után zöld.
+
+T86 – Kvali-sorrend, hívás, visszaszámlálás (0.5.0, F04, F05; versenyigazgató + 2 pilóta)
+  Lépések: próbaverseny; Kvalifikáció → „Kvali-sorrend sorsolása”; „Hívás”, majd „3-2-1”. A soron
+  következő menjen 2 futást.
+  Elvárt: a pilóta képernyőjén „TE JÖSSZ!”, a következőén „KÉSZÜLJ”; 3-2-1 után „RAJT!”; a közvetítésen
+  „Most / Készül”; 2 futás után magától a következő jön.
+
+T87 – Érvényes / nullás a pilótának (0.5.0, F08; pilotScores = 0)
+  Lépések: rejtett pontokkal egy érvényes és egy nullás (pl. 2 kerék kint) futás.
+  Elvárt: a pilóta képernyőjén „ÉRVÉNYES FUTÁS”, ill. „NULLÁS KÖR” + az ok; pontszám nem látszik.
+
+T88 – Bajnokság (0.5.0, F06)
+  Lépések: két próbaverseny ugyanazzal a bajnokság-névvel (pl. „CHT teszt bajnokság”), mindkettő a
+  végéig. Verseny fül → „Bajnokság” nézet.
+  Elvárt: az összesített pontok a két forduló helyezései szerint (1. 100, 2. 88 …, kvali 1–3. +3/+2/+1);
+  Discordon a bajnokság állása (ha be van állítva a webhook).
+
+T89 – Kamera magától (0.5.0, F09, F18; versenyigazgató + 2 bíró + közvetítő)
+  Lépések: a Verseny fül → Beállítások → Kijelölt bírók: 1. és 2. bíró; élesítés.
+  Elvárt: az 1. bíró kamerája a leadre, a 2.-é a chase-re, a közvetítőé a leadre vált; kikapcsolva nem.
+
+T90 – Levonás-okok, szavazás-emlékeztető (0.5.0, F10, F11)
+  Lépések: egy csata két futása után a bírók egyike ne szavazzon 20 mp-ig; a levonásnál próbáljátok az
+  ok-gombokat.
+  Elvárt: a késlekedő bírónál villog a szavazás gomb, a versenyigazgató látja a nevét; az ok-gombok a
+  megjegyzéshez fűzik a szót (ismétlés nélkül).
+
+T91 – Nyomvonalak, visszajátszás (0.5.0, F12, F13; telepített app a bírónál)
+  Lépések: egy tandem futás után nézzétek a pályát; a csata nézetben „Visszajátszás (a futás eleje)”.
+  Elvárt: kék (lead) és lila (chase) vonal a pályán a következő futásig; a visszajátszás a futás
+  elejére ugrik, „Vissza élőbe” visszavisz. Az online változatban a gomb szürke (ráállva: miért).
+
+T92 – Közvetítés: pontkártya, élő pont, élő közelség, TOP 5 (0.5.0, F15, F16, F19, F20)
+  Lépések: a közvetítő gépén a közvetítői HUD; egy kvali-futás, egy tandem futás; szünetben TOP 5.
+  Elvárt: futás közben élő pontszámláló, utána 8 mp-re pontkártya; tandemben a közelség futás közben
+  változik („a chase gépéről”); verseny nélkül bal lent a TOP 5.
+
+T93 – Discord: új pályacsúcs, ágrajz-kép, bejelentés, pályanév (0.5.0, F21, F23, F24, F25)
+  Lépések: új verseny „Bejelentés Discordra” pipával; a tábla összeállítása; egy új pályacsúcs.
+  Elvárt: bejelentő üzenet (név, a pálya szép nevével, kezdés); a verseny-üzenetben az ágrajz képként;
+  új 1. helynél rövid külön „Új pályacsúcs” üzenet.
+
+T94 – Facebook-kép, eredmény-weboldal (0.5.0, F22, F28)
+  Lépések: egy befejezett próbaverseny Végeredmény nézete → „Facebook-kép”, majd „Weboldal”.
+  Elvárt: a böngészőben a négyzetes kép (dobogó, 4–8., a verseny neve; logó, ha meg van adva); a
+  weboldalon a verseny, a pályacsúcsok és a pilóták oldala.
+
+T95 – Heti összefoglaló (0.5.0, F26)
+  Lépések: hétfőn 8 óra után menjen valaki egy futást.
+  Elvárt: a TOP csatornán megjelenik az előző hét összefoglalója (egyszer hetente).
+
+T96 – Egyéni csúcs, szellemvonal (0.5.0, F29, F30; 1 gép)
+  Lépések: 3–4 futás ugyanazon a pályaterven, az egyik legyen jobb az eddigieknél.
+  Elvárt: a jobb futás végén „ÚJ EGYÉNI CSÚCS!”; utána a pályán a legjobb futás színes szellemvonala.
+
+T97 – Zónánkénti statisztika, összevetés (0.5.0, F31, F32; 1 gép)
+  Lépések: legalább 5 futás után Eredmény fül → „Edzés: zónák…” és „Összevetés grafikonon”.
+  Elvárt: zónánként átlag / legjobb / veszteség; a grafikonon a futás és a legjobb (vagy a TOP 1).
+
+T98 – TOP autónként (0.5.0, F34)
+  Lépések: Versenyzők fül → TOP 5 → egy autó gombja.
+  Elvárt: csak annak az autónak a futásai; „Minden autó”-val vissza.
+
+T99 – Tandem edzés (0.5.0, F35; 2 gép, verseny nélkül)
+  Lépések: Élő fül → „Tandem edzés” → a másik autó, „én vezetek” vagy „ő vezet”; 3 tandem futás.
+  Elvárt: minden futás után közelség, szögkülönbség, vonal, kontaktus a listában.
+
+T100 – Teszt jelölése (0.5.0, F40)
+  Lépések: Élő fül → „Teszt jelölése” → T100; 2 futás; utána a mező üres.
+  Elvárt: a táblázat Futások lapján a két futás „Teszt” oszlopában T100, a többinél üres.
+
+T101 – Angol felület (0.5.0, F41; 1 gép)
+  Lépések: a fő ablak felső sorában „EN”; nézzétek végig a füleket, a HUD-ot, egy futást; vissza „HU”.
+  Elvárt: minden felirat angolul (a nevek, pályatervek maradnak); a pontok ugyanazok; a többi gép
+  magyar marad. Ha valahol magyar szöveg maradt vagy rossz a fordítás, írjátok fel (képernyőképpel).
 
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 

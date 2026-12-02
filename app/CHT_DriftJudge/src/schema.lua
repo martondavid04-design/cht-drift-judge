@@ -3,6 +3,7 @@
 -- markers. Pure Lua (testable offline).
 
 local config = require('src/config')
+local lang = require('src/lang')
 
 local schema = {}
 
@@ -23,6 +24,7 @@ schema.uiDefaults = {
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
   broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
+  language = 'hu',
 }
 
 schema.groups = {
@@ -307,6 +309,11 @@ schema.items = {
     label = 'Megszakított futások mentése is', desc = 'Hibakereséshez: a félbehagyott futások telemetriája is elmentődik.', effect = 'mentett futásfájlok', keywords = 'mentés abort' },
 
   -- Megjelenítés --------------------------------------------------------------------------------------
+  { key = 'language', store = 'ui', group = 'display', kind = 'combo', impact = 'display',
+    label = 'Nyelv / Language',
+    desc = 'A program felületének nyelve. Angolul a feliratok a kirajzoláskor fordítódnak: a mentett futások, a közös táblázat, a Discord-üzenetek és a többi gép változatlan (F41).',
+    effect = 'a felület szövegei', options = { { 'hu', 'Magyar' }, { 'en', 'English' } },
+    keywords = 'language english angol nyelv magyar hungarian' },
   { key = 'todoMode', store = 'ui', group = 'display', kind = 'combo', impact = 'display',
     label = 'Teendők panel', desc = 'Mikor látszódjon a fő ablak tetején a Teendők panel. Elrejtve a felső sorban akkor is látszik, hány teendő van, és onnan megnyitható.',
     effect = 'a fő ablak teteje (a teendők nem vesznek el, csak a panel rejtve)',
@@ -395,6 +402,14 @@ function schema.haystack(it)
     local opts = ''
     for _, o in ipairs(it.options or {}) do opts = opts .. ' ' .. o[2] end
     it._hay = table.concat({ it.label, it.desc, it.effect, g and g.title or '', it.keywords or '', it.key, opts }, ' ')
+  end
+  if lang.active() then
+    -- English interface: the English label / text can be searched too
+    if not it._hayEn then
+      it._hayEn = it._hay .. ' ' .. table.concat({ lang.tr(it.label), lang.tr(it.desc or ''), lang.tr(it.effect or ''),
+        g and lang.tr(g.title) or '' }, ' ')
+    end
+    return it._hayEn
   end
   return it._hay
 end

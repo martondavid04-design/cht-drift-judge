@@ -148,6 +148,33 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   átállítás); minimális tempó gyorsgombok (55 / 60 km/h); javítás: „Élesítés visszavonása” utáni
   hiba a Csata nézetben; TOP 5 a Versenyzők fülön (lásd fent).
 
+## 0.5.0 – egy eredmény mindenkinek, az elfogadott ötletek (F01–F41)
+
+- `src/official.lua`: a bíró / néző gépe a követett autó saját mérését a pilóta gépének netsync
+  eredményével párosítja (ugyanaz az autó, ±20 s), és mindenhol a hivatalosat mutatja
+  (`app.officialView(res)` → `source = own | official | waiting | missing`). A pontok két tizedessel
+  (`U.t1` = `%.2f`), levágás nélkül.
+- Verseny: `src/checklist.lua` (ellenőrzés a verseny előtt), pályaterv-egyezés
+  (`cht.driftjudge.lay.v1`: tartalom-hash + név), kvali-sorrend és hívás a rajthoz
+  (`cht.driftjudge.call.v1`, `src/ui_call.lua`), bajnokság (`E.seasonPoints`, a táblázat összesít),
+  bírói kamera, levonás-okok, szavazás-emlékeztető, tandem nyomvonalak, visszajátszás (csak telepítve).
+- Közvetítés: pontkártya, élő pontszámláló, élő közelség a chase gépéről (`cht.driftjudge.prox.v1`),
+  TOP 5 (kicsi és nagy kép).
+- Edzés: `src/training.lua` (egyéni csúcs, szellemvonal, zónánkénti statisztika, összevetés a saját
+  legjobbal vagy a TOP 1-gyel – `?action=besttrace`), `src/practice.lua` (tandem edzés verseny nélkül),
+  teszt jelölése (`test` mező a futás üzenetében), TOP autónként (`?action=top&car=`).
+- Táblázat-script: szép pályanevek, új pályacsúcs külön üzenetben, ágrajz-kép (QuickChart graphviz),
+  Facebook-kép (`?action=fbimage`, logó: Script Properties `LOGO_URL`, `action=discord&do=logo`),
+  verseny-bejelentő, heti összefoglaló (hétfő 8 után az első futás indítja), bajnokság
+  (`?action=season`), eredmény-weboldal (`?page=home|track|event|pilot|season`).
+- Angol felület (F41): `src/lang.lua` a ui.* szövegrajzoló függvényeket angol módban becsomagolja, és
+  kirajzolás előtt fordít (pontos szöveg → `string.format`-minta → sorok / részek → töredékek → „Címke:
+  érték”), gyorsítótárral; magyarul az eredeti függvények futnak. A szótár (`src/lang_en.lua`) a
+  `tools/i18n/` fájlokból készül (`build_lang.py`, a `tools/build.py` futtatja): `keys_v050.json` +
+  `en_NNN.json` (sorszám szerint), `en_extra.json` (később jött szövegek), `en_fragments.json`. Új
+  magyar felirat fordítás nélkül megállítja a buildet; a `tests/smoke_050.py` minden kirajzolt szöveget
+  ellenőriz angol módban.
+
 ## Pályatervek
 
 `layouts/<pálya kulcsa>/<név>.json` (és opcionálisan `layouts/<pálya kulcsa>/index.json`: a nevek
@@ -158,6 +185,6 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_043.py` – offline tesztek CSP-csonkkal;
-  `node tests/gs_top.js`, `node tests/gs_discord.js` – az adattáblázat-script TOP listája és Discord-része
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_050.py` – offline tesztek CSP-csonkkal;
+  `node tests/gs_top.js`, `node tests/gs_discord.js`, `node tests/gs_050.js` – az adattáblázat-script TOP listája, Discord-része és a 0.5.0 részei
   (`pip install lupa`)

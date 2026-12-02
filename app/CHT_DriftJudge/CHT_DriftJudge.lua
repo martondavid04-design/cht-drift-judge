@@ -5,7 +5,7 @@
 -- The same code runs as an installed Lua app (apps/lua/CHT_DriftJudge) and as an online script that the
 -- server sends to every player (one bundled file from GitHub, see tools/build.py and src/platform.lua).
 
-local APP_VERSION = '0.4.3'
+local APP_VERSION = '0.5.0'
 
 local callable = require('src/fn').callable
 local config = require('src/config')
@@ -38,6 +38,7 @@ local official = require('src/official')
 local CallUI = require('src/ui_call')
 local training = require('src/training')
 local practice = require('src/practice')
+local lang = require('src/lang')
 
 local app = {
   version = APP_VERSION,
@@ -50,6 +51,8 @@ local app = {
   remote = { state = 'none' },
 }
 app.platform = platform
+app.lang = lang
+lang.set(app.settings.ui and app.settings.ui.language)
 app.netsync = netsync
 app.upload = upload
 app.drivers = Drivers
@@ -849,6 +852,8 @@ end
 
 local function updateFrame(dt)
   local sim = ac.getSim()
+  local wantLang = app.settings.ui and app.settings.ui.language or 'hu'
+  if wantLang ~= lang.current then lang.set(wantLang) end
   updatePassive()
   netsync.update()   -- hello with this PC's Steam ID (also while passive: only the online script knows it)
   if app.passive then return end
@@ -1039,7 +1044,15 @@ local function topBar()
     'Egy kattintással elrejti / megmutatja mindazt, amit a program a pályára rajzol (zónák, színek, kapuk, feliratok, nyomvonal). Gyorsbillentyű: ' .. app.hotkeyText('zones') .. '. Hogy bekapcsolva mi látszódjon: Beállítások → Mi látszódjon a pályán.') then
     app.toggleTrackDraw()
   end
-  ui.sameLine(math.max(560, ui.windowWidth() - 350))
+  ui.sameLine(0, 6)
+  local en = lang.current == 'en'
+  if U.button((en and 'HU' or 'EN') .. '##langToggle', 0, false,
+    en and 'Magyar felület (Hungarian interface)' or 'English interface (angol felület) – Beállítások → Nyelv / Language') then
+    app.settings.ui.language = en and 'hu' or 'en'
+    lang.set(app.settings.ui.language)
+    app.saveSoon()
+  end
+  ui.sameLine(math.max(600, ui.windowWidth() - 350))
   globalQuery = U.searchBox('global', 'Keresés mindenben: beállítás, zóna, futás, súgó…', globalQuery, 330)
 end
 
@@ -1142,7 +1155,7 @@ local function searchResults()
       for i = 1, math.min(#hits, 6) do
         local it = hits[i]
         local g = schema.groupById[it.group]
-        if U.button(string.format('%s – %s: %s##gs_set%d', g and g.title or '', it.label, schema.format(it, schema.get(app.settings, it)), i), 0, false, it.desc) then
+        if U.button(string.format('%s – %s: %s##gs_set%d', lang.tr(g and g.title or ''), lang.tr(it.label), lang.tr(schema.format(it, schema.get(app.settings, it))), i), 0, false, it.desc) then
           Settings.focus(it.label, false); selectTab = 'settings'; globalQuery = ''
         end
         if schema.isChanged(app.settings, it) then ui.sameLine(0, 6); U.pill('MÓDOSÍTVA', U.col.purple) end

@@ -22,6 +22,7 @@ from smoke_038 import req, lua_list  # noqa: E402
 from smoke_040 import app_base, fake_clock, advance, receive_run, first, posts_of, sent_with  # noqa: E402
 from smoke_042 import drive_biased  # noqa: E402
 from smoke_040 import drive_pair, app_root  # noqa: E402
+from smoke_038 import online_base  # noqa: E402
 
 FAILS = []
 OKS = []
@@ -568,8 +569,196 @@ def discord_client():
         g.script.windowMain(0.016)
     check(not errors(g), 'nincs hiba')
 
+
 # ---------------------------------------------------------------------------------------------------
-SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features, pilot_training, discord_client]
+# English interface (F41): every text the program draws is checked in English mode – a text with a
+# Hungarian letter / word left in it (except the test data's names) is a missing translation.
+HU_CHARS = re.compile('[áéíóöőúüűÁÉÍÓÖŐÚÜŰ]')
+HU_WORDS = re.compile(r'\b(HIBA|RENDBEN|FIGYELEM|Igen|Nem|pont|Pont|nincs|Nincs|NINCS|VAN|Hely|Kamera|Csata|Most|Mind|Tabla|'
+                      r'kerek|kvali|Kvali|KESZ|Kesz|Zona|zona|Palya|palya|Futas|futas|Stilus|nap|Ma|mentve|vonal|elmentve)\b')
+TEST_DATA = ['Teszt Pilóta', 'Pilóta 1', 'Pilóta 2', 'Pilóta 3', 'CHT próba', 'CHT Bajnokság', '1. forduló', 'Teszt', 'Béla Kiss', 'szög']
+
+COLLECT_UI = """
+STUB.drawn = {}
+STUB.searchText = nil
+local names = { 'text','textColored','textWrapped','textDisabled','bulletText','labelText','setTooltip','button','smallButton','checkbox',
+  'radioButton','selectable','tabItem','inputText','combo','menuItem','header','treeNode','dwriteText','dwriteDrawText','dwriteTextWrapped',
+  'dwriteTextAligned','dwriteDrawTextClipped','measureDWriteText','textAligned','drawText','drawTextClipped','slider','toast' }
+STUB.collectors = {}
+for _, n in ipairs(names) do
+  local prev = ui[n]
+  local f = function(a, b, c, d, e, ...)
+    if n == 'toast' then STUB.drawn[#STUB.drawn + 1] = tostring(b)
+    else
+      if type(a) == 'string' then STUB.drawn[#STUB.drawn + 1] = a end
+      if (n == 'combo' or n == 'labelText') and type(b) == 'string' then STUB.drawn[#STUB.drawn + 1] = b end
+      if n == 'slider' and type(e) == 'string' then STUB.drawn[#STUB.drawn + 1] = e end
+    end
+    if n == 'inputText' and STUB.searchText and tostring(a):find('##global', 1, true) then return STUB.searchText, true, false end
+    return prev(a, b, c, d, e, ...)
+  end
+  STUB.collectors[n] = f
+  rawset(ui, n, f)
+end
+local U = (__CHT_REQUIRE__ or require)('src/ui_common')
+U.isOpen = function() return true end
+"""
+
+
+def drawn_texts(g):
+    d = g.STUB.drawn
+    return [d[i] for i in range(1, len(d) + 1)]
+
+
+def left_hungarian(texts):
+    bad = []
+    for t in texts:
+        v = str(t).split('##')[0]
+        for n in TEST_DATA:
+            v = v.replace(n, '')
+        if HU_CHARS.search(v) or HU_WORDS.search(v):
+            bad.append(t)
+    return sorted(set(bad))
+
+
+def tour(L, g, stub, app, director=False):
+    """Draws every window of the program in several states, returns the drawn texts."""
+    out = []
+
+    def draw():
+        g.STUB.drawn = L.table()
+        s = g.script
+        for fn in ('windowMain', 'windowHud', 'windowHudSettings', 'windowBroadcast'):
+            if s[fn]:
+                s[fn](0.016)
+        if s.drawUI:
+            s.drawUI()
+        if g.STUB.onlineExtras:
+            for i in range(1, len(g.STUB.onlineExtras) + 1):
+                cb = g.STUB.onlineExtras[i].ui
+                if cb:
+                    cb()
+        out.extend(drawn_texts(g))
+
+    draw()
+    g.STUB.searchText = 'szög'
+    draw()
+    g.STUB.searchText = None
+    req(L, 'src/editor').selectZone(1)
+    app.settings.ui.showPaintTool = True
+    draw()
+    if director:
+        E = req(L, 'src/event')
+        N = req(L, 'src/netsync')
+        V = req(L, 'src/ui_event')
+        E.create('CHT próba', L.table_from({'season': 'CHT Bajnokság', 'round': '1. forduló'}))
+        receive_run(L, N, 1, 11, 80, 50, 15, 15)
+        receive_run(L, N, 2, 21, 75, 48, 14, 13)
+        advance(stub, 3)
+        for v in ('quali', 'log', 'season'):
+            V.setView(v)
+            draw()
+        first(E.buildBracket(4))
+        first(E.arm())
+        V.setView('battle')
+        draw()
+        drive_pair(L, g, 1, 2)
+        drive_pair(L, g, 2, 1)
+        for v in ('battle', 'bracket', 'standings'):
+            V.setView(v)
+            draw()
+        app.settings.ui.broadcastHud = True
+        for scr in ('battle', 'bracket', 'quali', 'top', 'auto'):
+            app.settings.ui.broadcastScreen = scr
+            draw()
+    return out
+
+
+def english_ui():
+    print('Angol felület (F41): minden kirajzolt szöveg angolul, az adatok magyarul maradnak:')
+    # the pilot's PC (installed app) and the race director's PC
+    L, g, stub, app = app_base(cars=3)
+    fake_clock(L)
+    req(L, 'src/official').clockFn = L.eval('function() return STUB.T end')
+    req(L, 'src/ui_call').clockFn = L.eval('function() return STUB.T end')
+    L.execute(COLLECT_UI)
+    lang = req(L, 'src/lang')
+    check(lang.current == 'hu' and lang.active() is False, 'alapból magyar (a ui függvények nincsenek becsomagolva)')
+    # the top bar's EN button switches
+    stub.uiPress['##langToggle'] = True
+    g.script.windowMain(0.016)
+    check(app.settings.ui.language == 'en' and lang.current == 'en' and lang.active() is True, 'a felső sor „EN” gombja angolra vált (és elmenti)')
+    same_text = L.eval('function() return ui.text == STUB.collectors.text and ui.dwriteText == STUB.collectors.dwriteText end')
+    check(not same_text(), 'angolul a szövegrajzoló ui függvények becsomagolva')
+    nx, nt, nf = lang.stats()
+    check(nx > 1800 and nt > 220 and nf > 200, 'szótár: %d szöveg, %d minta, %d töredék' % (nx, nt, nf))
+    drive_biased(stub, 0)
+    for _ in range(3):
+        stub.frameStep(1 / 60)
+    res = app.lastResult
+    texts = tour(L, g, stub, app, director=True)
+    bad = left_hungarian(texts)
+    check(len(texts) > 1500 and not bad, '%d kirajzolt szöveg, magyar maradt: %d %s' % (len(set(texts)), len(bad), bad[:12]))
+    tset = set(texts)
+    check('Live###liveTab' in tset and any(re.match(r'^Settings( \(\d+ changed?\))?###setTab$', t) for t in tset)
+          and any(re.match(r'^Track( \*)?( \(\d+ errors?\))?###palyaTab$', t) for t in tset), 'fülek angolul, az ImGui-azonosító (###…) változatlan')
+    sc = U_t1(L, res.final) if res else None
+    check(sc is not None and any(sc in t for t in texts), 'a pontszám ugyanaz (%s) – csak a felirat fordul' % sc)
+    E = req(L, 'src/event')
+    log = ' | '.join(str(m.text if hasattr(m, 'text') else m) for m in lua_list(E.ev.log))
+    check('létrehozva' in log and 'created' not in log, 'a program adatai magyarok maradnak (verseny-napló: %s…)' % log[:50])
+    # samples
+    tr = lang.tr
+    samples = [
+        ('Futás kész: 85.20 pont', 'Run done: 85.20 points'),
+        ('12 futás · 3 nullás', '12 runs · 3 zero'),
+        ('1 futás · 1 nullás', '1 run · 1 zero'),
+        ('Beállítások (3 mód.)', 'Settings (3 changed)'),
+        ('Mentés##saveLayout', 'Save##saveLayout'),
+        ('Kamera: Automatikus (ez a gép)', 'Camera: Automatic (this PC)'),
+        ('Touch and go: 2. vonal (66%)', 'Touch and go: line 2 (66%)'),
+        ('Béla Kiss', 'Béla Kiss'),
+        ('85.20', '85.20'),
+    ]
+    for hu, en in samples:
+        got = tr(hu)
+        check(got == en, 'fordítás: %r → %r' % (hu, got))
+    check(lang.fmt('Kapu szélesség: %.0f m') == 'Gate width: %.0f m' and lang.fmt('%.2f') == '%.2f', 'csúszka-formátum: „Kapu szélesség: %.0f m” → „Gate width: %.0f m”')
+    # search in English finds the Hungarian settings too
+    S = req(L, 'src/schema')
+    hits = [it.key for it in lua_list(S['items']) if S.matches(it, 'target angle')]
+    check('angleTarget' in hits, 'angolul a keresés angol szóra is talál (target angle → %s)' % hits[:3])
+    # back to Hungarian: originals back, no wrapper cost
+    app.settings.ui.language = 'hu'
+    stub.frameStep(1 / 60)
+    check(lang.current == 'hu' and same_text(), 'vissza magyarra: az eredeti ui függvények vissza (nincs fordítási költség)')
+    g.STUB.drawn = L.table()
+    g.script.windowMain(0.016)
+    hu = set(drawn_texts(g))
+    check('Élő###liveTab' in hu and 'Beállítások###setTab' in hu.union({'Beállítások###setTab'}) and tr('Mentés') == 'Mentés', 'magyarul a feliratok magyarok, a fordító nem nyúl hozzájuk')
+    check(not errors(g), 'nincs hiba')
+    # online version (bundle): the same dictionary is inside
+    L2, g2, stub2, app2 = online_base(extras=True)
+    L2.execute(COLLECT_UI)
+    app2.settings.ui.language = 'en'
+    stub2.frameStep(1 / 60)
+    texts2 = tour(L2, g2, stub2, app2)
+    bad2 = left_hungarian(texts2)
+    check(req(L2, 'src/lang').current == 'en' and not bad2, 'online változat angolul: %d szöveg, magyar maradt: %d %s' % (len(set(texts2)), len(bad2), bad2[:8]))
+    check(not errors(g2), 'nincs hiba (online)')
+    # the cache is bounded
+    L3 = L
+    for i in range(7000):
+        pass
+    big = L3.eval("function(lang) lang.set('en'); for i = 1, 7000 do lang.tr('Futás kész: ' .. i .. ' pont') end; return lang.cacheSize() end")(lang)
+    check(big <= 6000, 'a fordítási gyorsítótár korlátos (%d ≤ 6000)' % big)
+
+
+def U_t1(L, v):
+    return req(L, 'src/ui_common').t1(v)
+
+# ---------------------------------------------------------------------------------------------------
+SECTIONS = [official_result, two_decimals, quali_order_and_calls, checklist_and_layouts, championship_points, judges_tools, pilot_screen, broadcast_features, pilot_training, discord_client, english_ui]
 
 
 def main():

@@ -99,6 +99,10 @@ def main():
     manifest = open(os.path.join(APP, 'manifest.ini'), encoding='utf-8').read()
     if f'VERSION = {version}' not in manifest:
         sys.exit(f'manifest.ini VERSION is not {version}')
+    # English interface texts (F41): src/lang_en.lua from tools/i18n (fails on a text without translation)
+    sys.path.insert(0, os.path.join(ROOT, 'tools', 'i18n'))
+    import build_lang
+    build_lang.main()
     for name, code in modules():
         check_lua(code, name)
     check_lua(open(MAIN, encoding='utf-8').read(), 'CHT_DriftJudge.lua')

@@ -1,8 +1,22 @@
 -- CHT Drift Judge – short help topics, found by the global search. Pure Lua.
 
+local lang = require('src/lang')
+
 local help = {}
 
 help.topics = {
+  { title = 'Hivatalos eredmény: mindenki ugyanazt a pontot látja', tab = 'live',
+    text = 'A futás hivatalos pontja a pilóta saját gépéé (minden képkockával, a valódi kerékhelyekkel mér). A bíró, a néző és a közvetítő gépe is méri a kamerával követett autót, de amint megjön a pilóta gépének eredménye, mindenhol azt mutatja (HUD, Eredmény, Futások „✓”, Versenyzők, közvetítés). A pontok két tizedessel, kerekítés nélkül látszanak.',
+    keywords = 'hivatalos pilóta gépe bíró néző egyezés kerekítés tizedes' },
+  { title = 'Edzés: egyéni csúcs, szellemvonal, zónastatisztika, összevetés', tab = 'result',
+    text = 'A futás végén „ÚJ EGYÉNI CSÚCS!”, ha jobb az eddigi legjobbadnál ezen a pályaterven. A legjobb futásod szellemvonalként a pályán (Beállítások → Szellemvonal). Eredmény fül → „Edzés: zónák az utolsó 10 futásban” (hol veszted a legtöbbet) és „Összevetés grafikonon” (a szög és a sebesség a pálya mentén, a saját legjobbaddal vagy a pálya TOP 1 futásával).',
+    keywords = 'edzés egyéni csúcs szellem ghost statisztika összevetés grafikon top1' },
+  { title = 'Tandem edzés verseny nélkül', tab = 'live',
+    text = 'Élő fül → „Tandem edzés”: válaszd ki a másik autót, és hogy ki vezet. Minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktusokat (csak ezen a gépen, nem megy sehova).',
+    keywords = 'tandem edzés gyakorlás lead chase közelség' },
+  { title = 'Nyelv / Language: angol felület', tab = 'settings', query = 'nyelv',
+    text = 'A fő ablak felső sorában az „EN” / „HU” gomb vált (vagy Beállítások → Megjelenítés → Nyelv / Language). A feliratok a kirajzoláskor fordulnak: a futások, a táblázat, a Discord és a többi gép magyar marad.',
+    keywords = 'language english angol nyelv' },
   { title = 'Hogyan készül egy pályaterv?', tab = 'editor',
     text = 'Pálya fül: 1. adj nevet és ments, 2. tedd le a JUDGING és a FINISH kaput (az autóval a vonalra állva „Az autó helyére”), 3. adj hozzá zónákat és rajzold meg a vonalukat, 4. menj egy tesztkört, és nézd meg a Teendőket.',
     keywords = 'pályaterv layout új kezdés lépések' },
@@ -86,7 +100,9 @@ help.topics = {
 function help.search(query, textMatches)
   local r = {}
   for _, t in ipairs(help.topics) do
-    if textMatches(t.title .. ' ' .. t.text .. ' ' .. (t.keywords or ''), query) then r[#r + 1] = t end
+    local hay = t.title .. ' ' .. t.text .. ' ' .. (t.keywords or '')
+    if lang.active() then hay = hay .. ' ' .. lang.tr(t.title) .. ' ' .. lang.tr(t.text) end
+    if textMatches(hay, query) then r[#r + 1] = t end
   end
   return r
 end
