@@ -173,27 +173,31 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   szerver-hely), pilótánként és verziónként egyszer; `ui.versionChat`.
 - Tesztek: `tests/smoke_052.py` (105), a `smoke_040` / `smoke_041` elvárásai a 2 / 5 m-hez és a v2-höz igazítva.
 
-## 0.5.2 (a táblázat scriptje) – Discord-üzenetek a gamingbot módján
+## 0.5.2 (a táblázat scriptje) – Discord: az üzenet maga a kép; Assetto Corsa kinézet
+
+- Kinézet (a megrendelő kérésére nem a gamingbot stílusa): fekete karbon háttér (`{ carbon }` minta), fehér és
+  piros (az Assetto Corsa színei), arany / ezüst / bronz helyezés, lila pályacsúcs, zöld javulás, sárga OMT; ferde
+  címkék (`ArtCanvas_.poly`, `ArtBoard_.badge` / `place`), kockás zászló (`{ checker }`), sebesség-csíkok
+  (`{ stripes }`); a CHT DRIFT JUDGE jel a láblécben. Betű: Barlow Condensed 600 / 700 / 800 dőlt és Barlow Semi
+  Condensed 500 / 600 (SIL OFL 1.1; a stílusban `font: c6 | c7 | c8i | b5 | b6`, `caps`); ikonok: Material Design
+  Icons vektorosan, bármilyen színnel (Apache 2.0; az „ic” betűkészlet betűi, `ART_ICON_CODES`).
+- Boardok: `artTop_` (TOP 5 időmérő-tábla: hely, pilóta + autó, Line / Angle / Stílus, pont, hátrány; „További
+  autók legjobbja” csak azokkal az autókkal, amelyek legjobbja nincs a sorokban), `artRecord_`, `artAnnounce_`,
+  `artStats_`, `artQuali_`, `artBracket_`, `artResult_` (dobogó-tömbök, sok helyezésnél három oszlop),
+  `artStandings_`, `artFacebook_`; mind a Discord képdobozához méretezve (asztali gépen kb. 600 × 350 CSS px).
+- `ART_STYLE` (`do=style`): `accent` (alap `#E3132C`), `texture` (karbon ki-be), `scale`.
 
 - Az üzenet maga a kép: Discord components v2 (`flags` 32768, webhookon `?with_components=true`), egy képgaléria
   képenként, embed és szöveg nélkül; az élő verseny-üzenetben egy rövid sor a kép alatt (`dcLive_`). Kép nélkül
   (`DISCORD_IMAGE = 0` vagy rajzolási hiba) a szöveg egy kártyán (`dcCard_`: `## cím`, színes szél, `-# lábléc`).
   Frissülő boardok `@silent`-tel; az új pályacsúcs, a heti összefoglaló és a bejelentő értesít. Régi, embedes
-  üzenet szerkesztése HTTP 400 → törlés és új üzenet (`dcPublish_`, a bot `edit_or_replace`-e).
-- Képek a scriptben, böngésző nélkül (`ArtCanvas_`, „KÉPEK” rész): élsimított lekerekített téglalapok, körök,
-  színátmenetek, lágy árnyék (erfc), Inter szöveg (négy példány: 600/700/800 opsz 14, 850 opsz 28; betűköz-párok,
-  táblázatos számjegyek), ikonok (a gamingbot koronája, érmei, kupája, tüze + Noto emojik), saját PNG-író
-  (LZ77 + fix Huffman) és -olvasó (inflate), átlátszó szél levágása 6 CSS px margóval és a telefonos sarok
-  szerint (`artTrim_`, mint a bot `trim_transparent`-je). A boardok (`artLeaderboard_`, `artCard_`, `artStats_`,
-  `artQuali_`, `artBracket_`, `artFacebook_`) a bot `board.css`-ének méreteit követik, és a Discord képdobozához
-  igazodnak (asztali gépen legfeljebb kb. 600 × 350 CSS px: a magasabb kép kisebb betűkkel látszik) – a TOP 5-ben az
-  autónkénti lista a dobogó mellett, a végeredményben a bírói egyezés egy sorban.
+  üzenet szerkesztése HTTP 400 → törlés és új üzenet (`dcPublish_`).
+- Képek a scriptben, böngésző nélkül (`ArtCanvas_`, „KÉPEK” rész): élsimított lekerekített téglalapok, sokszögek,
+  színátmenetek, minták, lágy árnyék (erfc), betűk betűköz-párokkal és táblázatos számjegyekkel, vektoros ikonok,
+  saját PNG-író (LZ77 + fix Huffman) és -olvasó (inflate, a logóhoz).
 - Discord-korlát: a válasz `X-RateLimit-*` fejlécei szerint vár, HTTP 429-nél `retry_after` után újra próbál.
-- Kinézet: Script Properties `ART_STYLE` (`do=style`): háttér clear / theme, szöveg light / outline / dark,
-  téma (alap, midnight, neon, forest, sunset, light) + saját színek, sarkok, fények, élesség – mint a bot
-  „Képes boardok” beállításai, ugyanazokkal az alapokkal.
-- Adat: `tools/art/build_art_data.py` írja a script végére (`@@ART-DATA`): `tools/art/fonts` (Inter, SIL OFL 1.1),
-  `tools/art/icons`. Tesztek: `tests/gs_052.js` (rajzoló + minden üzenet; `--out DIR`: a képek és egy manifest).
+- Adat: `tools/art/build_art_data.py` írja a script végére (`@@ART-DATA`): `tools/art/fonts` (Barlow, SIL OFL 1.1),
+  `tools/art/icons.json` (Material Design Icons). Tesztek: `tests/gs_052.js` (rajzoló + minden üzenet; `--out DIR`: a képek és egy manifest).
 - Minta: `do=demo&notes=1`, vagy a szerkesztőben `mintaDiscord()`; idő: `kepIdo()`.
 - A játék „Facebook-kép” gombja: `fbImageUrl_` a képet a script Drive-mappájába menti (versenyenként egy fájl,
   felülírva, „bárki, akinél a link van” olvashatja), és a `drive.google.com/uc?export=view` címet adja.

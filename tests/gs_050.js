@@ -144,23 +144,27 @@ const row = data['Futások'][0];
 check(row['Teszt'] === "'T82" && row['Pálya neve'] === "'Slovakia Ring – Layout B", 'a Futások lapon: Teszt = T82, Pálya neve');
 check(G.trackName_(TRACK) === 'Slovakia Ring – Layout B' && G.dcTrack_(TRACK.replace('/', '__')) === 'Slovakia Ring – Layout B', 'azonosító → szép név (a verseny „__” alakjával is)');
 let d = discordReqs();
-check(lastDrawn('leaderboard').title === 'TOP 5 · Slovakia Ring – Layout B' && lastDrawn('leaderboard').side === 'Alap', 'a TOP kép címe a szép névvel: ' + lastDrawn('leaderboard').title);
+check(lastDrawn('leaderboard').tab === 'TOP 5' && lastDrawn('leaderboard').title === 'Slovakia Ring – Layout B' && lastDrawn('leaderboard').side === 'Alap', 'a TOP kép címe a szép névvel: ' + lastDrawn('leaderboard').title);
 
 console.log('TOP autónként (F34), új pályacsúcs külön üzenetben (F21):');
 sendRun(runMsg('Anna', 85, 'Mazda RX-8'));
-const sec = lastDrawn('leaderboard').section;
-check(sec && sec.title === 'Autónként a legjobb' && sec.rows.some((x) => x.left === 'Mazda RX-8' && x.mid === 'Anna' && x.value === '85.00'),
-  'két autó: „Autónként a legjobb” rész a képen (BMW E36: Béla, Mazda RX-8: Anna)');
+let lbd = lastDrawn('leaderboard');
+check(!lbd.section && lbd.entries.some((x) => x.name === 'Anna' && x.sub === 'Mazda RX-8') && lbd.entries.some((x) => x.name === 'Béla' && x.sub === 'BMW E36'),
+  'két autó, mindkettő legjobbja a sorokban van (az autó a név alatt): nincs külön autós rész');
 const t = G.top_({ track: TRACK, layout: 'Alap', days: 0, n: 5, car: 'Mazda RX-8' });
 check(t.ok && t.top.length === 1 && t.top[0].name === 'Anna' && t.cars.join() === 'BMW E36,Mazda RX-8' && t.top[0].file === undefined,
   'top_ car=Mazda RX-8: csak Anna; az autók listája; a felvétel azonosítója nincs a nyilvános listában');
+sendRun(runMsg('Anna', 80, 'Toyota GT86'));
+lbd = lastDrawn('leaderboard');
+check(lbd.section && lbd.section.title === 'További autók legjobbja' && lbd.section.rows.length === 1 && lbd.section.rows[0].left === 'Toyota GT86' &&
+  lbd.section.rows[0].mid === 'Anna' && lbd.section.rows[0].value === '80.00', 'egy autó legjobbja nincs a sorokban (Anna Toyotája): „További autók legjobbja” rész');
 const before = discordReqs().length;
 sendRun(runMsg('Anna', 93.25, 'Mazda RX-8'));
 d = discordReqs().slice(before);
 const rec = d.find((x) => x.method === 'post' && filesOf(x).length && filesOf(x)[0].getName() === 'palyacsucs.png');
 const rc = drawn.filter((x) => x.k === 'card').map((x) => x.d).pop();
-check(rec && rc && rc.title === 'Anna' && rc.big.value === '93.25' && rc.subtitle === 'Slovakia Ring – Layout B · Alap' && rc.chips.some((c) => c.text === 'Előző: Béla · 90.00'),
-  'új pályacsúcs: külön kép-üzenet (Anna, 93.25 pont, Slovakia Ring – Layout B · Alap, „Előző: Béla · 90.00”)');
+check(rec && rc && rc.variant === 'record' && rc.name === 'Anna' && rc.value === '93.25' && rc.title === 'Slovakia Ring – Layout B' && rc.side === 'Alap' && rc.prev === 'Béla · 90.00' &&
+  rc.car === 'Mazda RX-8' && rc.delta === '+3.25', 'új pályacsúcs: külön kép-üzenet (Anna, Mazda RX-8, 93.25 pont, +3.25, Slovakia Ring – Layout B / Alap, előző: Béla · 90.00)');
 check(d.some((x) => x.method === 'patch'), 'és a TOP üzenet is frissült');
 // a car's best below the TOP 5 still updates the message (the per-car field changes)
 for (let i = 0; i < 4; i++) sendRun(runMsg('P' + i, 95 + i));
@@ -194,8 +198,8 @@ ev.announceSeq = 1; ev.start = 'ma 20:00';
 G.dcAfterEvent_(evMsg(ev));
 const ann = discordReqs().filter(isAnn);
 const ac = drawn.filter((x) => x.k === 'card').map((x) => x.d).pop();
-check(ann.length === 1 && payloadOf(ann[0]).flags === 32768 && ac.subtitle.indexOf('Slovakia Ring') === 0 && ac.chips.some((c) => c.text === 'ma 20:00') &&
-  ac.chips.some((c) => c.text === 'CHT Bajnokság 2026 · 1. forduló') && ac.lines.indexOf('Versenyigazgató: Ati') >= 0,
+check(ann.length === 1 && payloadOf(ann[0]).flags === 32768 && ac.variant === 'announce' && ac.title.indexOf('Slovakia Ring') === 0 && ac.start === 'ma 20:00' &&
+  ac.season === 'CHT Bajnokság 2026 · 1. forduló' && ac.items.some((i) => i.label === 'Versenyigazgató' && i.value === 'Ati'),
   'bejelentés (F24): kép-üzenet (értesít): pálya szép névvel, kezdés, bajnokság, versenyigazgató');
 G.dcAfterEvent_(evMsg(ev));
 check(discordReqs().filter(isAnn).length === 1, 'ugyanaz a bejelentés nem megy ki kétszer');

@@ -225,7 +225,7 @@ const comps = (x) => payloadOf(x).components;
 let dr = G.dcEventUpdate_(q, false);
 let lastMsg = discordReqs().slice(-1)[0];
 check(dr === 'elküldve' && comps(lastMsg).map((c) => c.type).join() === '12,10' && comps(lastMsg)[1].content === '🔴 **Most:** Béla · **Készül:** Cili',
-  'a kvalifikáció elején már kimegy az üzenet: a kép, alatta egy sor – ki fut most (a bot szabálya: rövid sor a kép alatt)');
+  'a kvalifikáció elején már kimegy az üzenet: a kép, alatta egy sor – ki fut most (rövid sor a kép alatt)');
 const br = { format: 'cht-drift-event', id: 'v6', name: 'Élő tábla', track: EVTRACK, layout: 'Alap', created: '2026.12.02. 20:00:00', rev: 1, phase: 'bracket', discord: true,
   director: { name: 'Ati' }, quali: { table: [{ name: 'Anna', place: 1, status: 'ok' }, { name: 'Béla', place: 2, status: 'ok' }] },
   bracket: { size: 2, rounds: [{ name: 'Döntő', battles: [{ id: 'r1b1', a: 'Anna', b: 'Béla' }] }] },

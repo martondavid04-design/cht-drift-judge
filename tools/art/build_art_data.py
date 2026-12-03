@@ -1,13 +1,15 @@
-"""The data of the picture maker in tools/gsheet_collector.gs (0.5.2): the Inter font (the gamingbot's own font: four
-drawn instances, glyph outlines + kerning) and the small icons (the bot's crown / medals / trophy / fire and a few
-Noto emoji), written between the @@ART-DATA lines of the script. Run again after changing a source here:
+"""The data of the picture maker in tools/gsheet_collector.gs (0.5.2): the Barlow fonts (Barlow Condensed for titles,
+names and numbers, Barlow Semi Condensed for the small text: glyph outlines + kerning + tabular digits) and the icons
+(Material Design Icons, vector outlines drawn in any colour), written between the @@ART-DATA lines of the script.
+Run again after changing a source here:
 
     python3 tools/art/build_art_data.py
 
-Needs: fontTools, brotli (the fonts are woff2), uharfbuzz (kerning), Pillow.
-Fonts: tools/art/fonts (Inter, SIL OFL 1.1, OFL.txt). Icons: tools/art/icons (PNG, any size: scaled here).
+Needs: fontTools, brotli (the fonts are woff2), uharfbuzz (kerning, tabular digits).
+Fonts: tools/art/fonts (Barlow, SIL OFL 1.1, OFL.txt; from the @fontsource packages: one woff2 for the Latin letters and
+one for the Central European ones). Icons: tools/art/icons.json (Material Design Icons by Pictogrammers, Apache 2.0,
+icons_LICENSE.txt; the SVG path of a 24 x 24 icon).
 """
-import base64
 import io
 import json
 import os
@@ -15,22 +17,27 @@ import re
 import sys
 
 from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.pens.cu2quPen import Cu2QuPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.svgLib.path import parse_path
 import uharfbuzz as hb
-from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GS = os.path.join(HERE, '..', 'gsheet_collector.gs')
-SRC = {'latin': 'inter-latin.woff2', 'ext': 'inter-latin-ext.woff2'}
-# key -> (weight, optical size): text sizes (opsz 14) at 600 / 700 / 800, display (≥ 24 px) at 850
-INST = {'t6': (600, 14), 't7': (700, 14), 't8': (800, 14), 'd8': (850, 28)}
+# key -> font file (fonts/<name>-latin-<style>.woff2 and fonts/<name>-latin-ext-<style>.woff2)
+INST = {
+    'c6': ('barlow-condensed', '600-normal'),    # condensed semibold: small labels, numbers in tables
+    'c7': ('barlow-condensed', '700-normal'),    # condensed bold: names, numbers
+    'c8i': ('barlow-condensed', '800-italic'),   # condensed extrabold italic: titles, tabs, big numbers
+    'b5': ('barlow-semi-condensed', '500-normal'),   # body text
+    'b6': ('barlow-semi-condensed', '600-normal'),   # body text, stronger
+}
 CHARS = list(range(0x20, 0x7F)) + list(range(0xA0, 0x180)) + [0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E,
-        0x2022, 0x2026, 0x2032, 0x2033, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2191, 0x2193, 0x2212]
-KERN_CHARS = [chr(c) for c in range(0x21, 0x7F)] + list('áéíóöúüÁÉÍÓÖÚÜ')
+        0x2022, 0x2026, 0x2032, 0x2033, 0x2039, 0x203A, 0x20AC, 0x2122, 0x2212]
+KERN_CHARS = [chr(c) for c in range(0x21, 0x7F)] + list('áéíóöőúüűÁÉÍÓÖŐÚÜŰ')
 UPM = 1000
-# icon -> size (px) it is stored at
-ICONS = {'crown': 112, 'medal_1': 48, 'medal_2': 48, 'medal_3': 48, 'trophy': 64, 'fire': 64,
-         'chart': 56, 'flag': 128, 'car': 56, 'calendar': 56, 'megaphone': 64, 'judge': 56, 'stopwatch': 56, 'swords': 56, 'target': 56}
+ICON_BASE = 0xE000   # the icons are "letters" of the icon font from here on, in the order of icons.json
 A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 
@@ -49,16 +56,16 @@ def vs(n):
     return vu(n << 1 if n >= 0 else ((-n) << 1) - 1)
 
 
-def instance(path, wght, opsz):
-    st = instantiateVariableFont(TTFont(path), {'wght': wght, 'opsz': opsz}, inplace=False)
-    st.flavor = None
+def plain(path):
+    f = TTFont(path)
+    f.flavor = None
     buf = io.BytesIO()
-    st.save(buf)
-    return TTFont(io.BytesIO(buf.getvalue())), buf.getvalue()
+    f.save(buf)
+    raw = buf.getvalue()
+    return TTFont(io.BytesIO(raw)), raw
 
 
-def outline(glyf, name, sc):
-    coords, ends, flags = glyf[name].getCoordinates(glyf)
+def outline(coords, ends, flags, sc):
     out, start = [], 0
     for e in ends:
         out.append([[round(coords[i][0] * sc), round(coords[i][1] * sc), 1 if flags[i] & 1 else 0] for i in range(start, e + 1)])
@@ -66,58 +73,8 @@ def outline(glyf, name, sc):
     return out
 
 
-def font_data(key, wght, opsz):
-    glyphs, cmap, kern, tnum, metrics = {}, {}, {}, {}, None
-    for part, fname in SRC.items():
-        font, raw = instance(os.path.join(HERE, 'fonts', fname), wght, opsz)
-        sc = UPM / font['head'].unitsPerEm
-        if metrics is None:
-            metrics = {'asc': round(font['hhea'].ascent * sc), 'desc': round(font['hhea'].descent * sc),
-                       'cap': round(font['OS/2'].sCapHeight * sc), 'x': round(font['OS/2'].sxHeight * sc)}
-        glyf, hmtx, bc = font['glyf'], font['hmtx'], font.getBestCmap()
-        need = []
-        for c in CHARS:
-            if c in bc and c not in cmap:
-                cmap[c] = part + ':' + bc[c]
-                need.append(bc[c])
-        hbf = hb.Font(hb.Face(raw))
-        if part == 'latin':
-            for d in '0123456789':   # tabular digits (font-variant-numeric: tabular-nums)
-                buf = hb.Buffer(); buf.add_str(d); buf.guess_segment_properties(); hb.shape(hbf, buf, {'tnum': True})
-                name = font.getGlyphOrder()[buf.glyph_infos[0].codepoint]
-                tnum[d] = part + ':' + name
-                need.append(name)
-        seen = set()
-
-        def add(gn):
-            if gn in seen:
-                return
-            seen.add(gn)
-            if glyf[gn].isComposite():
-                for comp in glyf[gn].components:
-                    add(comp.glyphName)
-        for gn in need:
-            add(gn)
-        for gn in seen:
-            g = glyf[gn]
-            adv = round(hmtx[gn][0] * sc)
-            if g.isComposite():
-                glyphs[part + ':' + gn] = [adv, None, [[part + ':' + c.glyphName, round(c.x * sc), round(c.y * sc)] for c in g.components]]
-            else:
-                glyphs[part + ':' + gn] = [adv, outline(glyf, gn, sc), None]
-        if part == 'latin':
-            feats = {'kern': True, 'liga': False, 'calt': False}
-            adv = {}
-            for ch in KERN_CHARS:
-                buf = hb.Buffer(); buf.add_str(ch); buf.guess_segment_properties(); hb.shape(hbf, buf, feats)
-                adv[ch] = buf.glyph_positions[0].x_advance
-            for a in KERN_CHARS:
-                for b in KERN_CHARS:
-                    buf = hb.Buffer(); buf.add_str(a + b); buf.guess_segment_properties(); hb.shape(hbf, buf, feats)
-                    if len(buf.glyph_positions) == 2:
-                        k = round((buf.glyph_positions[0].x_advance - adv[a]) * sc)
-                        if abs(k) >= 3:
-                            kern[a + b] = k
+def encode(key, glyphs, cmap, kern, tnum, metrics):
+    """glyphs: name -> [advance, contours | None, components | None]; cmap: code -> name; tnum: digit -> name"""
     names = sorted(glyphs)
     idx = {n: i for i, n in enumerate(names)}
     s = vu(len(names))
@@ -154,20 +111,87 @@ def font_data(key, wght, opsz):
     return s
 
 
-def icon_data(name, size):
-    im = Image.open(os.path.join(HERE, 'icons', name + '.png')).convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
-    q = im.quantize(colors=255, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
-    buf = io.BytesIO()
-    q.save(buf, 'PNG', optimize=True)
-    return base64.b64encode(buf.getvalue()).decode('ascii')
+def font_data(key, family, style):
+    glyphs, cmap, kern, tnum, metrics = {}, {}, {}, {}, None
+    for part in ('latin', 'ext'):
+        fname = family + ('-latin-' if part == 'latin' else '-latin-ext-') + style + '.woff2'
+        font, raw = plain(os.path.join(HERE, 'fonts', fname))
+        sc = UPM / font['head'].unitsPerEm
+        if metrics is None:
+            metrics = {'asc': round(font['hhea'].ascent * sc), 'desc': round(font['hhea'].descent * sc),
+                       'cap': round(font['OS/2'].sCapHeight * sc), 'x': round(font['OS/2'].sxHeight * sc)}
+        glyf, hmtx, bc = font['glyf'], font['hmtx'], font.getBestCmap()
+        need = []
+        for c in CHARS:
+            if c in bc and c not in cmap:
+                cmap[c] = part + ':' + bc[c]
+                need.append(bc[c])
+        hbf = hb.Font(hb.Face(raw))
+        if part == 'latin':
+            for d in '0123456789':   # tabular digits (font-variant-numeric: tabular-nums)
+                buf = hb.Buffer(); buf.add_str(d); buf.guess_segment_properties(); hb.shape(hbf, buf, {'tnum': True})
+                name = font.getGlyphOrder()[buf.glyph_infos[0].codepoint]
+                tnum[d] = part + ':' + name
+                need.append(name)
+        seen = set()
+
+        def add(gn):
+            if gn in seen:
+                return
+            seen.add(gn)
+            if glyf[gn].isComposite():
+                for comp in glyf[gn].components:
+                    add(comp.glyphName)
+        for gn in need:
+            add(gn)
+        for gn in seen:
+            g = glyf[gn]
+            adv = round(hmtx[gn][0] * sc)
+            if g.isComposite():
+                glyphs[part + ':' + gn] = [adv, None, [[part + ':' + c.glyphName, round(c.x * sc), round(c.y * sc)] for c in g.components]]
+            else:
+                coords, ends, flags = g.getCoordinates(glyf)
+                glyphs[part + ':' + gn] = [adv, outline(coords, ends, flags, sc), None]
+        if part == 'latin':
+            feats = {'kern': True, 'liga': False, 'calt': False}
+            adv = {}
+            for ch in KERN_CHARS:
+                buf = hb.Buffer(); buf.add_str(ch); buf.guess_segment_properties(); hb.shape(hbf, buf, feats)
+                adv[ch] = buf.glyph_positions[0].x_advance
+            for a in KERN_CHARS:
+                for b in KERN_CHARS:
+                    buf = hb.Buffer(); buf.add_str(a + b); buf.guess_segment_properties(); hb.shape(hbf, buf, feats)
+                    if len(buf.glyph_positions) == 2:
+                        k = round((buf.glyph_positions[0].x_advance - adv[a]) * sc)
+                        if abs(k) >= 3:
+                            kern[a + b] = k
+    return encode(key, glyphs, cmap, kern, tnum, metrics)
+
+
+def icon_data():
+    """the icons as an "icon font": 24 x 24 SVG paths -> 1000 units, y up, quadratic outlines (as TrueType)"""
+    icons = json.load(open(os.path.join(HERE, 'icons.json'), encoding='utf-8'))
+    glyphs, cmap, names = {}, {}, {}
+    for i, (name, it) in enumerate(icons.items()):
+        pen = TTGlyphPen(None)
+        k = UPM / 24
+        parse_path(it['d'], TransformPen(Cu2QuPen(pen, 1.0), (k, 0, 0, -k, 0, UPM)))
+        g = pen.glyph()
+        glyphs['i:' + name] = [UPM, outline(list(g.coordinates), list(g.endPtsOfContours), list(g.flags), 1), None]
+        cmap[ICON_BASE + i] = 'i:' + name
+        names[name] = ICON_BASE + i
+    glyphs['i:.empty'] = [UPM, [], None]
+    tnum = {d: 'i:.empty' for d in '0123456789'}
+    return encode('ic', glyphs, cmap, {}, tnum, {'asc': UPM, 'desc': 0, 'cap': UPM, 'x': UPM // 2}), names
 
 
 def main():
-    fonts = {k: font_data(k, w, o) for k, (w, o) in INST.items()}
-    icons = {n: icon_data(n, s) for n, s in ICONS.items()}
-    block = ('// @@ART-DATA-BEGIN — written by tools/art/build_art_data.py (Inter: SIL OFL 1.1; icons: the gamingbot\'s own and Noto emoji)\n'
+    fonts = {k: font_data(k, fam, style) for k, (fam, style) in INST.items()}
+    fonts['ic'], names = icon_data()
+    block = ('// @@ART-DATA-BEGIN — written by tools/art/build_art_data.py (Barlow: SIL OFL 1.1; icons: Material Design Icons, '
+             'Pictogrammers, Apache 2.0)\n'
              'const ART_FONT_DATA = ' + json.dumps(fonts, separators=(',', ':')) + ';\n'
-             'const ART_ICON_DATA = ' + json.dumps(icons, separators=(',', ':')) + ';\n'
+             'const ART_ICON_CODES = ' + json.dumps(names, separators=(',', ':')) + ';\n'
              '// @@ART-DATA-END\n')
     src = open(GS, encoding='utf-8').read()
     if '// @@ART-DATA-BEGIN' in src:

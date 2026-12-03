@@ -1,6 +1,6 @@
-// Checks the data sheet script's 0.5.2 parts (tools/gsheet_collector.gs): the picture maker (the gamingbot's board style,
-// drawn without a browser: shapes, Inter text with kerning, icons, PNG out and in, the see-through edge cut off with
-// the phone-safe margin) and every Discord message with the invented data of do=demo.
+// Checks the data sheet script's picture parts (tools/gsheet_collector.gs, 0.5.2): the picture maker (the
+// Assetto Corsa look, drawn without a browser: shapes, slanted badges, patterns, Barlow text with kerning, vector icons,
+// PNG out and in) and every Discord message with the invented data of do=demo.
 // Run: node tests/gs_052.js            (OK / HIBA lines; exit code 1 on a failure)
 //      node tests/gs_052.js --out DIR  (also writes every picture and manifest.json, the demo messages in order)
 'use strict';
@@ -45,7 +45,7 @@ const sandbox = {
 };
 const names = Object.keys(sandbox);
 const G = new Function(...names, src + '\nreturn { ArtCanvas_, artPng_, artPngDecode_, artInflate_, artClean_, artFit_, artWrap_, artMeasure_, artFont_, artStyle_, ' +
-  'artStyleClean_, artIcon_, artInitials_, artHue_, artTrim_, ART_ICON_DATA, ART_THEMES, artLeaderboard_, artCard_, artTraceOn_, dcDemoData_, dcDemo_, dcTopMessage_, ' +
+  'artStyleClean_, artIconOk_, ART_ICON_CODES, ART_AC, artCapTop_, artLeaderboard_, artCard_, artTraceOn_, dcDemoData_, dcDemo_, dcTopMessage_, ' +
   'dcRecordMessage_, dcWeeklyMessage_, dcAnnounceMessage_, dcEventMessage_, dcEventBoard_, dcSeasonMessage_, dcTrack_, dcHuDate_, DC_DEMO_NOTES, dcCard_, discordAdmin_ };')(...names.map((n) => sandbox[n]));
 
 let fails = 0;
@@ -97,39 +97,51 @@ const big = crypto.randomBytes(5000);
 const z = zlib.deflateSync(Buffer.concat([big, Buffer.alloc(20000, 7), big]), { level: 9 });
 const inf = G.artInflate_(new Uint8Array(z), 2);
 check(Buffer.from(inf).equals(Buffer.concat([big, Buffer.alloc(20000, 7), big])), 'a saját inflate (dinamikus Huffman-blokk) egyezik a node-dal');
-const ic = Object.keys(G.ART_ICON_DATA).map((k) => [k, G.artIcon_(k)]);
-check(ic.every((x) => x[1] && x[1].w >= 48), 'mind a ' + ic.length + ' ikon betöltődik (a bot koronája, érmei, kupája, tüze + Noto emojik)');
-check(G.artClean_('Kovács Ő. Űrsiklós 🚗 Пётр') === 'Kovács Ő. Űrsiklós', 'a nevekből az marad, amit a betűtípus kirajzol (emoji, cirill nélkül), mint a bot kaszinóképein');
-const st = { size: 15.5, weight: 650 };
+const icons = Object.keys(G.ART_ICON_CODES);
+const ic = new G.ArtCanvas_(40, 40, 2);
+ic.icon('trophy', 4, 4, 32, [1, 0, 0, 1]);
+const icp = pixels(ic.png().bytes);
+let red = 0, other = 0;
+for (let i = 0; i < icp.w * icp.h; i++) { const a = icp.d[i * 4 + 3]; if (a > 200) { if (icp.d[i * 4] > 200 && icp.d[i * 4 + 1] < 40) red++; else other++; } }
+check(icons.length >= 20 && ['trophy', 'flag', 'car', 'stopwatch', 'swords', 'judge', 'calendar'].every(G.artIconOk_) && red > 600 && other === 0,
+  'a ' + icons.length + ' vektoros ikon (Material Design Icons) bármilyen színnel rajzolható (a kupa pirosan: ' + red + ' képpont)');
+check(G.artClean_('Kovács Ő. Űrsiklós 🚗 Пётр') === 'Kovács Ő. Űrsiklós', 'a nevekből az marad, amit a betűtípus kirajzol (emoji, cirill nélkül)');
+const st = { size: 15.5, font: 'c7' };
 check(G.artMeasure_('AV', st) < G.artMeasure_('A', st) + G.artMeasure_('V', st) - 0.3, 'betűköz-párok (kerning): az „AV” szorosabb, mint külön az A és a V');
 check(G.artMeasure_('11.11', Object.assign({ tnum: true }, st)) === G.artMeasure_('88.88', Object.assign({ tnum: true }, st)), 'táblázatos számjegyek (tabular-nums): minden szám egyforma széles');
+check(G.artMeasure_('kovács ő', Object.assign({ caps: true }, st)) === G.artMeasure_('KOVÁCS Ő', st), 'nagybetűs stílus (caps): a magyar ékezetes betűkkel is (ő → Ő)');
+check(['c6', 'c7', 'c8i', 'b5', 'b6'].every((k) => G.artFont_(k).glyph[0x0150] !== undefined && G.artFont_(k).glyph[0x0171] !== undefined),
+  'mind az öt Barlow-változatban megvan az Ő és az ű');
+check(G.artMeasure_('KOVÁCS BENCE', { size: 20, font: 'c7' }) < G.artMeasure_('KOVÁCS BENCE', { size: 20, font: 'b6' }), 'a címekhez a keskeny Barlow Condensed, a kis szöveghez a Semi Condensed');
 check(/…$/.test(G.artFit_('Kovács Bence Benedek Bertalan', st, 80)) && G.artMeasure_(G.artFit_('Kovács Bence Benedek Bertalan', st, 80), st) <= 80, 'túl hosszú név: levágva „…”-val');
-const wr = G.artWrap_('CHT Téli Kupa – 2. forduló a nagy döntő', { size: 30, weight: 850 }, 300, 2);
-check(wr.length === 2 && G.artMeasure_(wr[0], { size: 30, weight: 850 }) <= 300, 'hosszú cím két sorba tördelve (' + wr.join(' / ') + ')');
-check(G.artInitials_('Kovács Bence') === 'KB' && G.artInitials_('buberix') === 'B' && G.artInitials_('CHT-Ata') === 'CA', 'monogram, mint a boton (KB, B, CA)');
-check(G.artHue_('Kovács Bence') === G.artHue_('Kovács Bence') && G.artHue_('Kovács Bence') !== G.artHue_('Tóth Ádám'), 'névhez kötött, állandó avatar-szín');
-const sc = G.artStyleClean_({ background: 'theme', ink: 'semmi', theme: 'neon', radius: 99, colors: { gold: '#123456', rossz: '#fff', mint: 'piros' } });
-check(sc.background === 'theme' && sc.ink === 'light' && sc.theme === 'neon' && sc.radius === 32 && sc.colors.gold === '#123456' && !sc.colors.rossz && !sc.colors.mint,
-  'stílus-beállítás: a hibás értékek az alapra esnek vissza (mint a bot BOARD_SCHEMA-ja)');
+const wr = G.artWrap_('CHT Téli Kupa – 2. forduló a nagy döntő', { size: 30, font: 'c8i', caps: true }, 300, 2);
+check(wr.length === 2 && G.artMeasure_(wr[0], { size: 30, font: 'c8i', caps: true }) <= 300, 'hosszú cím két sorba tördelve (' + wr.join(' / ') + ')');
+const sc = G.artStyleClean_({ accent: '#00aaff', texture: 'false', scale: 7 });
+const sd = G.artStyleClean_({ accent: 'piros', texture: 1 });
+check(sc.accent === '#00AAFF' && sc.texture === false && sc.scale === 2 && sd.accent === G.ART_AC.red && sd.texture === true,
+  'stílus-beállítás (accent, texture, scale): a hibás értékek az alapra esnek vissza');
 
-console.log('Kép-szabályok (a bot board_render-je szerint):');
-const C = new G.ArtCanvas_(200, 100, 2);
-C.text('Teszt', 40, 30, { size: 20, weight: 800, color: [1, 1, 1, 1], shadow: true });
-const t = C.png(true);
-const tp = pixels(t.bytes);
-const alphaAt = (x, y) => tp.d[(y * tp.w + x) * 4 + 3];
-let edgeEmpty = true;
-for (let x = 0; x < tp.w; x++) for (let y = 0; y < 12; y++) if (alphaAt(x, y) > 3 || alphaAt(x, tp.h - 1 - y) > 3) edgeEmpty = false;
-check(tp.w < 400 && tp.h < 200 && edgeEmpty, 'az üres, átlátszó szél levágva, körben 6 CSS px (12 px) átlátszó margó marad (' + tp.w + '×' + tp.h + ')');
-// a picture filled to its corners gets a bigger margin (a phone rounds the corners of a picture)
-// (a wide picture is shown smaller on a phone, so its rounded corner is bigger in its own pixels)
-const D = new G.ArtCanvas_(700, 40, 2);
-D.rrect(0, 0, 700, 40, 0, [1, 0, 0, 1]);
-const dp = pixels(D.png(true).bytes);
-const S = new G.ArtCanvas_(300, 60, 2);
-S.rrect(0, 0, 300, 60, 0, [1, 0, 0, 1]);
-const sp = pixels(S.png(true).bytes);
-check(dp.w > 1400 + 24 && sp.w === 600 + 24, 'a sarokig érő széles kép körül nagyobb margó (' + dp.w + '×' + dp.h + '), a keskenyebbnél elég a 12 px (' + sp.w + '×' + sp.h + '): a telefon lekerekített sarka nem vág bele');
+console.log('Rajzolás:');
+// a slanted badge: a parallelogram, anti-aliased
+const pc = new G.ArtCanvas_(60, 30, 2);
+pc.poly([[10, 5], [50, 5], [40, 25], [0, 25]], [1, 1, 1, 1]);
+const pp = pixels(pc.png().bytes);
+const A = (x, y) => pp.d[(y * pp.w + x) * 4 + 3];
+let partial = 0;
+for (let i = 0; i < pp.w * pp.h; i++) { const a = pp.d[i * 4 + 3]; if (a > 10 && a < 245) partial++; }
+check(A(60, 30) === 255 && A(4, 12) === 0 && A(98, 48) === 0 && A(2, 48) === 255 && A(18, 12) > 20 && A(18, 12) < 235 && partial > 40, 'ferde címke (paralelogramma) élsimítva (' + partial + ' átmeneti képpont a ferde élen)');
+// patterns: the carbon weave and the checkered flag
+const cc = new G.ArtCanvas_(40, 40, 2);
+cc.rrect(0, 0, 40, 40, 0, [0, 0, 0, 1]);
+cc.rrect(0, 0, 40, 40, 0, { carbon: 4, c: [1, 1, 1, 0.5] });
+cc.rrect(0, 0, 40, 40, 0, { checker: 10, c: [1, 0, 0, 1], fade: [0, 0, 40, 0] });
+const cp = pixels(cc.png().bytes);
+const R = (x, y) => cp.d[(y * cp.w + x) * 4], Gc = (x, y) => cp.d[(y * cp.w + x) * 4 + 1];
+check(Math.abs(Gc(3, 3) - Gc(3, 7)) > 30 && R(50, 10) > R(10, 10) + 50 && R(50, 10) > R(70, 10) + 60 && R(50, 30) < R(50, 10) - 60,
+  'minták: karbon szövés (sávok), kockás zászló a halványítással (balról jobbra erősödik)');
+// a text with its capitals in the middle of a box
+const ct = G.artCapTop_({ size: 20, font: 'c7', lh: 1 }, 0, 40);
+check(ct > 0 && ct < 20, 'nagybetűk egy doboz közepén (a sor teteje: ' + ct.toFixed(1) + ')');
 
 console.log('Minden üzenet a minta-adatokkal (do=demo):');
 const drawn = G.artTraceOn_();
@@ -157,7 +169,12 @@ check(kept.keep && !kept.files.length && kept.components[0].items[0].media.url =
 const doneTypes = msgs[6][2].components.map((c) => c.type).join();
 check(doneTypes === '12,12,13', 'végeredmény: dobogós kép, ágrajz, a Facebook-kép letölthető fájlként (' + doneTypes + ')');
 const lb = drawn.filter((x) => x.k === 'leaderboard').map((x) => x.d);
-check(lb[0].entries.length === 5 && lb[0].section.rows.length === 5 && lb[0].title === 'TOP 5 · vdc_brno_2022', 'TOP 5: 5 pilóta, autónként a legjobb (5 autó)');
+check(lb[0].mode === 'top' && lb[0].entries.length === 5 && lb[0].section.rows.length === 1 && lb[0].section.rows[0].left === 'BMW E46' && lb[0].tab === 'TOP 5' && lb[0].title === 'vdc_brno_2022' &&
+  lb[0].entries[1].gap === (Number(lb[0].entries[0].value) - Number(lb[0].entries[1].value)).toFixed(2) && lb[0].entries[0].line && lb[0].entries[0].sub,
+  'TOP 5 (időmérő-tábla): 5 pilóta Line / Angle / Stílus pontokkal és autóval, hátrány az elsőhöz; alul csak az az autó, aminek a legjobbja nincs a sorokban (BMW E46)');
+const sizes = msgs.map((m) => m[2].files.map((f) => png(f)).filter((p) => p).map((p) => p.w / 2 + '×' + p.h / 2)).join(' ');
+const inBox = msgs.every((m, i) => m[2].files.every((f) => { const p = png(f); return !p || f.getName() === 'facebook.png' || (p.w / 2 <= 640 && p.h / 2 <= 380); }));
+check(inBox, 'minden kép elfér a Discord képdobozában (~600 × 350 CSS px; legfeljebb 640 × 380): ' + sizes);
 console.log('  (8 üzenet, ' + drawn.length + ' kép: ' + ms + ' ms – node)');
 // the demo through the webhook (the notes before each, the live line moves on)
 props.DISCORD_TOP = 'https://discord.com/api/webhooks/1/top';
@@ -169,7 +186,7 @@ check(dr.ok && dr.result.indexOf('done: 200') >= 0 && posts === 1 + 8 * 2 && pat
 if (outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const manifest = [];
-  manifest.push({ t: 'msg', body: { components: [G.dcCard_(0x5865F2, 'CHT Drift Judge – minta-üzenetek', 'Minden, amit a program Discordra küld, egy-egy példával, kitalált nevekkel és pontokkal. A képek a gamingbot képes boardjainak stílusában készülnek.', 'Minta')] }, files: [], silent: true });
+  manifest.push({ t: 'msg', body: { components: [G.dcCard_(0x5865F2, 'CHT Drift Judge – minta-üzenetek', 'Minden, amit a program Discordra küld, egy-egy példával, kitalált nevekkel és pontokkal. A képek Assetto Corsa kinézettel: fekete karbon, fehér és piros, Barlow betű, ferde címkék, kockás zászló.', 'Minta')] }, files: [], silent: true });
   msgs.forEach(function (m) {
     const n = G.DC_DEMO_NOTES[m[0]];
     manifest.push({ t: 'msg', body: { components: [G.dcCard_(0x5865F2, n[0], n[1], '')] }, files: [], silent: true });

@@ -6,8 +6,8 @@ TARTALOM
   0. Új a 0.5.2-ben (a játékban: tandem panel a videó alapján – ① ajtó · ② tükör · ③ távolság, 2 / 5 m-es
      sávok, minél közelebb, annál több pont, ① a chase pontjavaslatában; a pilóta is látja versenyben;
      jelölések a pályán; tandem edzés párokban – csere az 1. futás után, ki volt a jobb; 3D visszajátszás a
-     valódi autóval; javítás: beragadó néző-kamera; a táblázat scriptjében: a Discord-üzenetek a gamingbot
-     módján – az üzenet maga a kép), a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
+     valódi autóval; javítás: beragadó néző-kamera; a táblázat scriptjében: a Discord-üzenet maga a kép,
+     Assetto Corsa kinézettel, a TOP 5 időmérő-tábla), a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
      pilóta-lap fejlődési grafikonnal, egymás elleni mérleg, bírói egyetértés, chat-üzenetek, „Következő
      csata” és a bírók döntése a közvetítésen, pályaterv-változatok összevetése, a futás körülményei, élő
      állás Discordon), a 0.5.0-ban (mindenki ugyanazt a pontot látja; két tizedes; az elfogadott ötletek F01–F41:
@@ -101,28 +101,39 @@ TARTALOM
   Az új részek angolul is (T121).
 
   B) A TÁBLÁZAT SCRIPTJÉBEN (Discord) – ehhez a játékot nem kell frissíteni
-  A DISCORD-ÜZENETEK ÚJ KINÉZETE, a gamingbot szabályai szerint:
+  A DISCORD-KÉPEK ASSETTO CORSA KINÉZETTEL (a megrendelő kérésére – nem a gamingbot stílusa):
+  • Színek: fekete karbon háttér, fehér és piros (az Assetto Corsa színei); a helyezések arany / ezüst /
+    bronz, az új pályacsúcs lila, a javulás zöld, az OMT sárga – mint egy időmérő képernyőn.
+  • Betű: Barlow Condensed (keskeny, útjelző-táblás autós betű) a címekhez, nevekhez és számokhoz, Barlow
+    Semi Condensed a kis szövegekhez. Ikonok: Material Design Icons (kupa, kockás zászló, autó, stopper,
+    mérleg…), a korona és az emojik helyett.
+  • Minden kép: ferde (paralelogramma) címke a kép fajtájával (TOP 5, ÚJ PÁLYACSÚCS, KVALIFIKÁCIÓ, TANDEM,
+    VÉGEREDMÉNY, BAJNOKSÁG…), nagybetűs dőlt cím, kockás zászló a jobb felső sarokban, piros csík; alul a
+    CHT DRIFT JUDGE jel. A képek a Discord képdobozához méretezve (kb. 600 × 350): gépen nagyban látszanak.
+  • TOP 5 – új kinézet (időmérő-tábla): hely (arany / ezüst / bronz ferde címkében), pilóta és alatta az
+    autó, Line / Angle / Stílus, pont, hátrány az elsőhöz, alul egy csík a pont arányában. Alatta csak azok
+    az autók („További autók legjobbja”), amelyek legjobbja nincs a sorok között.
+  • Új pályacsúcs: lila kártya – pilóta nagyban, autó, az előző csúcs, a pont dobozban, +javulás.
+  • Végeredmény: dobogó-tömbök (2 – 1 – 3, a győztes fölött kupa), mellette a többi helyezés; bírói egyezés.
+  • Kvalifikáció és bajnokság: táblázat, sok pilótánál két oszlopban; ágrajz: a győztes útja pirosan, a
+    mostani csata „ÉLŐ” címkével, OMT sárgán, a győztes aranyban.
+  • Kinézet-beállítás (olvasó kulccsal): do=style&value={"accent":"#E3132C","texture":true} (a piros szín, a
+    karbon minta ki-be).
+  AZ ÜZENETEK:
   • Az üzenet maga a kép (Discord „components v2”): nincs embed-keret, nincs szöveg a kép körül. Csak az élő
     verseny-üzenetben van egy rövid sor a kép alatt (ki megy most, ki készül, hányadik futás, ki vezet) – ha
     csak ez változik, a kép marad, csak a sor frissül.
-  • A képek a bot „képes boardjainak” stílusában: átlátszó háttér (mindenkinek a saját Discord-háttere
-    látszik), Inter betűtípus, a bot „Alap” témájának színei, dobogó koronával, kezdőbetűs színes avatarok
-    (a név saját színével), chipek, számdobozok; széles elrendezés (gépen nagyban látszik); az üres szél
-    levágva, a telefon lekerekített sarka nem vág bele.
-  • A képeket a script maga rajzolja (a QuickChart kimaradt): TOP 5 (dobogó + autónként a legjobb), új
-    pályacsúcs (kártya koronával), heti összefoglaló (számok, mi történt, a hét legjobbjai), bejelentő
-    (kártya), kvalifikáció (táblázat érmekkel), ágrajz (a mostani csata kiemelve, OMT, győztes koronával),
-    végeredmény (dobogó, helyezések, a bírók egyetértése; alatta az ágrajz és a Facebook-kép letölthető
-    fájlként), bajnokság (dobogó + pontok).
+  • A képeket a script maga rajzolja (a QuickChart kimaradt): TOP 5, új pályacsúcs, heti összefoglaló,
+    bejelentő, kvalifikáció, ágrajz, végeredmény (alatta az ágrajz és a Facebook-kép letölthető fájlként),
+    bajnokság.
   • Kép nélkül (DISCORD_IMAGE = 0, vagy ha egy kép nem készülne el): a régi szöveg egy kártyán (## cím,
-    színes szél, -# lábléc), mint a bot szöveges boardjai.
+    színes szél, -# lábléc).
   • A frissülő üzenetek (TOP 5, verseny, bajnokság) helyben szerkesztődnek és nem értesítenek; az új
     pályacsúcs, a heti összefoglaló és a bejelentő értesít. A régi (embedes) üzeneteket a Discord nem
     alakítja át: az első frissítéskor a script törli, és újat küld.
-  • A Facebook-kép (1080 × 1080, a téma saját hátterével, logóval, ha a LOGO_URL egy PNG-kép címe): a
+  • A Facebook-kép (1080 × 1080, plakátként, logóval, ha a LOGO_URL egy PNG-kép címe): a
     játék „Facebook-kép” gombja a script Drive-mappájába menti, és linkkel megnyitja. T113, T114.
-  • Beállítás (olvasó kulccsal): do=style (a képek kinézete, mint a bot „Képes boardok” lapja: háttér,
-    szöveg, téma, sarkok, fények, élesség), do=demo&notes=1 (minden üzenetfajta egyszer, kitalált adatokkal,
+  • Beállítás (olvasó kulccsal): do=demo&notes=1 (minden üzenetfajta egyszer, kitalált adatokkal,
     magyarázó kártyákkal). A script szerkesztőjében: mintaDiscord() (ugyanez), kepIdo() (a rajzolás ideje).
 
 0. ÚJ A 0.5.1-BEN (a válaszok alapján, 2026-12-02)
@@ -1665,7 +1676,7 @@ T112 – Az új részek angolul (0.5.1, F41)
 
 T113 – A Discord-üzenetek képként (0.5.2)
   Lépések: egy futás, ami bekerül a TOP 5-be; egy próbaverseny a kvalifikációtól a végeredményig.
-  Elvárt: a TOP csatornán a TOP 5 kép (dobogó, autónként a legjobb), szerkesztve, nem új üzenetként; a verseny
+  Elvárt: a TOP csatornán a TOP 5 kép (időmérő-tábla), szerkesztve, nem új üzenetként; a verseny
   csatornán egy üzenet: kvali-táblázat → ágrajz (alatta élő sor) → végeredmény + ágrajz + Facebook-kép fájl.
   Gépen és telefonon is olvasható; a nevek ékezetesen. Ha valami nem jó, képernyőkép.
 
