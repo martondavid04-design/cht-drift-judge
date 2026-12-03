@@ -1194,7 +1194,7 @@ function dcDemoData_() {
 }
 // the explaining cards of the demo (notes = true)
 const DC_DEMO_NOTES = {
-  top: ['TOP 5 pályánként', 'TOP csatorna. Időmérő-tábla: hely, pilóta és autó, Line / Angle / Stílus, pont, hátrány az elsőhöz. Magától frissül, ha valaki bekerül a TOP 5-be: mindig ugyanez az egy üzenet szerkesztődik (nem jön új, nem értesít). Ha többféle autóval mentek, alul autónként a legjobb is.'],
+  top: ['TOP 5 pályánként', 'TOP csatorna. Időmérő-tábla: hely, pilóta és autó, Line / Angle / Stílus, pont, hátrány az elsőhöz. Magától frissül, ha valaki bekerül a TOP 5-be: mindig ugyanez az egy üzenet szerkesztődik (nem jön új, nem értesít). Alul azoknak az autóknak a legjobbja, amelyeké nincs a sorok között.'],
   record: ['Új pályacsúcs', 'TOP csatorna. Külön üzenet, ha megdől az 1. hely – ez értesít (a TOP-üzenet szerkesztése nem).'],
   weekly: ['Heti összefoglaló', 'TOP csatorna. Hétfő reggel 8 után az első futás küldi: az előző hét számai, ami történt, és a hét legjobb három pilótája.'],
   announce: ['Verseny-bejelentő', 'Verseny csatorna. A versenyigazgató küldi a játékból (új versenynél a „Bejelentés Discordra” pipa, később a Verseny fülön ugyanilyen nevű gomb).'],
