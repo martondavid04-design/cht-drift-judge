@@ -6901,6 +6901,7 @@ exact = {
 ["Ha egyszerre legalább 2 kerék kint van, a kör nullás."] = "If at least 2 wheels are outside at once, the run is a zero run.",
 ["Ha falérintés után ennyi időn belül korrekció jön, az „Fal utáni mentés” (külön kategória, nem korrekció)."] = "If a correction comes within this time after a wall touch, it is a \"Save after a wall touch\" (a separate category, not a correction).",
 ["Ha tévedés volt: a csata újra nyitott (csak amíg a győztes következő csatája el nem kezdődött)."] = "If it was a mistake: the battle is open again (only until the winner's next battle has started).",
+["Ha valakinél régebbi programverzió fut, a szerver chatjébe egy üzenet megy neki (egyszer pilótánként és verziónként), hogy lépjen ki és vissza. Csak egy gép írja: a legújabb verziójú szerveradmin vagy versenyigazgató (több közül a legkisebb helyen ülő). A régi programot futtató gép képernyőjén magától is megjelenik a figyelmeztetés (F65)."] = "If someone runs an older program version, a message goes to them in the server chat (once per pilot and version) to leave and rejoin. Only one PC writes it: the server admin or race director with the newest version (of several, the one on the lowest slot). The PC running the old program also shows the warning on its own screen (F65).",
 ["Ha valami gyanús a futásban vagy a pályatervben – mit kell javítani."] = "If something is suspicious in the run or the layout – what needs fixing.",
 ["Hajtás"] = "Drive",
 ["Hajtás jelző"] = "Drive indicator",
@@ -7473,6 +7474,8 @@ exact = {
 ["Rajzold újra a vonalat pontosan a pálya szélén (pl. nyomkövetéssel, a hátsó külső kerékkel), majd menj egy tesztkört. Ha ez a vonal szándékosan nem a pálya széle, nyomd meg a „Rendben, így jó” gombot."] = "Redraw the line exactly at the track edge (e.g. with tracking, with the rear outer wheel), then drive a test lap. If this line is intentionally not the track edge, press the \"OK, it is fine\" button.",
 ["Rendben, így jó"] = "OK, it is fine",
 ["Rossz rajt, technikai hiba: az utolsó futás törlődik, és újra lehet futni."] = "Bad start, technical problem: the last run is deleted and can be run again.",
+["RÉGI PROGRAM – FRISSÍTS"] = "OLD PROGRAM – UPDATE",
+["Régi program: üzenet a chatben"] = "Old program: message in the chat",
 ["Régi telepített app fut nála: frissítse a mappát (vagy nevezze át, és a szerverről kapott változat fut)."] = "An old installed app runs on their PC: they should update the folder (or rename it so the version from the server runs).",
 ["Részletes"] = "Detailed",
 ["Részletes bontás"] = "Detailed breakdown",
@@ -7747,6 +7750,7 @@ exact = {
 ["a pályán látható rajz (szerkesztés közben)"] = "the drawing visible on the track (while editing)",
 ["a rövid zónák automatikus súlya"] = "the automatic weight of short zones",
 ["a sorrend végére értünk"] = "we reached the end of the order",
+["a szerver chatje"] = "the server chat",
 ["a szerver kikapcsolta (upload = 0)"] = "switched off by the server (upload = 0)",
 ["a szerverről kapott változat"] = "the version from the server",
 ["a tandem csaták mérése (közelség, szög, vonal, kontaktus, gyorsítási / lassítási térkép) és a bírók szavazata (Lead / Chase / One More Time). "] = "the measurement of the tandem battles (proximity, angle, line, contact, accel / decel map) and the judges' votes (Lead / Chase / One More Time). ",
@@ -8203,8 +8207,10 @@ templates = {
 { "Ennél a pilótánál „%s” pályaterv van betöltve (vagy annak más változata), itt „%s”. Más zónákkal más pont jön ki: nála Pálya fül → a jó pályaterv betöltése, vagy „Frissítés a szerverről”.", "This pilot has the \"%s\" layout loaded (or another version of it), here it is \"%s\". Other zones give other points: on their PC Track tab → load the right layout, or \"Update from the server\"." },
 { "%s: a vonalon az autó közepe is áthaladt, tehát nem a pálya szélén van – itt nem figyeltem a pályaelhagyást. Rajzold a vonalat pontosan a pálya szélére.", "%s: the middle of the car also crossed the line, so it is not at the track edge – off track was not watched here. Draw the line exactly at the track edge." },
 { "Zónák súlyozása: automatikus (hossz, ív, típus) → a zónák összesen %g pontot érnek, a stílus a többit (összesen 100). Részletek: 3. Zónák → Súlyozás.", "Zone weighting: automatic (length, curve, type) → the zones are worth %g points in total, the style the rest (100 in total). Details: 3. Zones → Weighting." },
+{ "CHT Drift Judge: %s – régebbi program fut nálad (%s, a szerveren %s). Lépj ki és vissza a szerverre, vagy frissítsd a telepített appot.", "CHT Drift Judge: %s – you run an older program (%s, the server has %s). Leave and rejoin the server, or update the installed app." },
 { "  Szög a leadhez képest: %s · a lead szögénél nem kisebb (−5°-on belül) az idő %s-ában · Vonal: átlag %s a lead nyomvonalától", "  Angle relative to the lead: %s · not smaller than the lead's angle (within −5°) for %s of the time · Line: average %s from the lead's trace" },
 { "Zónák súlya összesen: %g (kézi súlyozás) → a zónák összesen %g pontra arányosítva, a stílus a többit adja (összesen 100).", "Zones' weights in total: %g (manual weighting) → the zones scaled to %g points in total, the style gives the rest (100 in total)." },
+{ "Régebbi program fut nálad (%s) – a szerveren már %s van. Lépj ki és vissza a szerverre (a telepített appnál: az új zip).", "You run an older program (%s) – the server already has %s. Leave and rejoin the server (installed app: the new zip)." },
 { "A legjobb %d továbbjutóval (%d van): bye-ok a legjobbaknak, kiemelés 1–%d, 2–%d … (DM). A kvalifikáció ezzel lezárul.", "With the best %d qualified (there are %d): byes for the best, seeding 1–%d, 2–%d … (DM). This closes the qualifying." },
 { "A szavazás %d másodperce tart. A bíró gépén villog a szavazás gomb; ha szóban mondja, alább beírhatod helyette.", "Voting has lasted %d seconds. The vote button blinks on the judge's PC; if they say it out loud, you can type it in for them below." },
 { "%d pontból áll. Forrás: %s. Ha nem a festésen fut, vagy rossz széle lett kiválasztva, használd a lenti gombokat.", "It has %d points. Source: %s. If it does not run on the paint, or the wrong edge was chosen, use the buttons below." },
@@ -8217,6 +8223,7 @@ templates = {
 { "Pontok: 1. %d · 2. %d · 3. %d · 4. %d · 5–8. %d–%d · 9–16. %d–%d · 17–32. %d–%d · csak kvali %d · kvali 1–3. +%d/+%d/+%d", "Points: 1st %d · 2nd %d · 3rd %d · 4th %d · 5th–8th %d–%d · 9th–16th %d–%d · 17th–32nd %d–%d · qualifying only %d · qualifying 1st–3rd +%d/+%d/+%d" },
 { "Minimális tempó: %d km/h. A teljes pont tempó %d km/h lesz, ha eddig nem volt nagyobb megadva.", "Minimum speed: %d km/h. The full-points speed will be %d km/h if no bigger one was set so far." },
 { "A gépeden a régi, telepített CHT Drift Judge (%s) is fut, ezért két program fut egyszerre. ", "The old installed CHT Drift Judge (%s) also runs on your PC, so two programs run at once. " },
+{ "Nálad %s fut, a szerveren már %s. Lépj ki és vissza a szerverre (telepített app: az új zip).", "You run %s, the server already has %s. Leave and rejoin the server (installed app: the new zip)." },
 { "A keret nyitott / hézagos volt: %d helyen lezártam a vonalvégek között (narancs vonal). ", "The frame was open / gappy: it was closed in %d places between the line ends (orange line). " },
 { "Szellemvonal: a legjobb futásod (%s, %s) a pályán, a szög szerint színezve (piros → zöld).", "Ghost line: your best run (%s, %s) on the track, coloured by the angle (red → green)." },
 { "Hivatalos: a pilóta saját gépének eredménye. Ez a gép (a követett autót pontozva): %s.", "Official: the result of the pilot's own PC. This PC (scoring the followed car): %s." },
@@ -8249,6 +8256,7 @@ templates = {
 { "kapcsolat rendben · %d futás érkezett ebben a menetben", "connection OK · %d runs arrived in this session" },
 { "A legnagyobb szöghátrány: %.0f m-nél %.0f° (%.0f° a %.0f° helyett).", "The biggest angle deficit: at %.0f m %.0f° (%.0f° instead of %.0f°)." },
 { "A legutóbbi futásból: minimum %d, teljes pont %d km/h", "From the last run: minimum %d, full points %d km/h" },
+{ "Régi program (%s) – a szerveren %s: lépj ki és vissza", "Old program (%s) – the server has %s: leave and rejoin" },
 { "Tandem edzés: 1. futás kész – csere, most %s vezet.", "Tandem practice: run 1 done – swap, now %s leads." },
 { "kvalifikáció: %s végzett – a sorrend végére értünk", "qualifying: %s finished – we reached the end of the order" },
 { "%d futás · %d nullás · csaták: %d győzelem, %d vereség%s", "%d runs · %d zero runs · battles: %d wins, %d losses%s" },
@@ -12679,7 +12687,7 @@ schema.uiDefaults = {
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
   broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
-  language = 'hu', tandemMarks = true, replayModels = true, cameraWatchdog = true,
+  language = 'hu', tandemMarks = true, replayModels = true, cameraWatchdog = true, versionChat = true,
 }
 
 schema.groups = {
@@ -13008,6 +13016,9 @@ schema.items = {
   { key = 'cameraWatchdog', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kamera-őr (néző mód)', desc = 'Ha a kamera egy lement vagy újracsatlakozott autón ragad, a program visszaállítja: a követett pilóta új helyére, vagy ha nincs fent, a saját autódra. A kézi kameraváltást nem akadályozza.',
     effect = 'a kamera', keywords = 'kamera spectate néző beragad vissza' },
+  { key = 'versionChat', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Régi program: üzenet a chatben', desc = 'Ha valakinél régebbi programverzió fut, a szerver chatjébe egy üzenet megy neki (egyszer pilótánként és verziónként), hogy lépjen ki és vissza. Csak egy gép írja: a legújabb verziójú szerveradmin vagy versenyigazgató (több közül a legkisebb helyen ülő). A régi programot futtató gép képernyőjén magától is megjelenik a figyelmeztetés (F65).',
+    effect = 'a szerver chatje', keywords = 'verzió régi program frissítés chat figyelmeztetés' },
   { key = 'broadcastQuali', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kvali-táblázat a közvetítői HUD-on', desc = 'Kvalifikáció alatt a jobb oldalon a rangsor (az első 16). Tandem csata alatt nem látszik.',
     effect = 'a közvetítői HUD', keywords = 'stream rangsor tabella' },
@@ -17302,7 +17313,8 @@ __modules['src/ui_call'] = function(...)
 --   F08        after the own run: „ÉRVÉNYES FUTÁS” or „NULLÁS KÖR – reason” – also when the points are hidden
 --              from the pilots (pilotScores = 0: no number, only valid / zero);
 --   F29        „ÚJ EGYÉNI CSÚCS!” when the run beats the pilot's own best on this track / layout (only where the
---              points can be seen).
+--              points can be seen);
+--   F65        „RÉGI PROGRAM – FRISSÍTS” when someone on the server runs a newer version (0.5.2, src/versions.lua).
 -- Online: a transparent window over the whole screen (no inputs); installed app: ui.onUIFinale (or the HUD
 -- window with a full-screen clip rect).
 
@@ -17391,6 +17403,11 @@ function C.lines(app)
     elseif not scores then
       out[#out + 1] = { text = 'ÉRVÉNYES FUTÁS', size = 44, color = U.col.green, sub = 'a pontot a bírók látják' }
     end
+  end
+  -- 0.5.2 (F65): this PC runs an older program than others on the server
+  local vb = app.versions and app.versions.banner and app.versions.banner() or nil
+  if vb then
+    out[#out + 1] = { text = vb.text, size = vb.big and 44 or 26, color = U.col.orange, sub = vb.sub }
   end
   if #out == 0 then return nil end
   return out
@@ -20168,6 +20185,9 @@ function Live.drawHud(app)
   local k = type(ui_.hudScale) == 'number' and geom.clamp(ui_.hudScale, 0.75, 1.5) or 1
   local w = math.max(160, ui.availableSpaceX())
   Live.drawWatched(app, k)
+  -- 0.5.2 (F65): an older program than others on the server
+  local vt = app.versions and app.versions.hudText and app.versions.hudText() or nil
+  if vt then U.text(vt, 12 * k, U.col.orange, true) end
   if (ui_.testTag or '') ~= '' then U.text('teszt: ' .. tostring(ui_.testTag), 11 * k, U.col.purple) end
   Live.drawTandem(app, w, k)
   Live.drawDetails(app, w, false, k)
@@ -22323,6 +22343,145 @@ function M._queue() return queue end
 return M
 end
 
+__modules['src/versions'] = function(...)
+-- CHT Drift Judge – old program warning (0.5.2, F65: „akinél régebbi verzió fut, annak a képernyőjén (és a
+-- chatben) szól a program, hogy frissítsen”). Every PC sends its program version in its hello
+-- (cht.driftjudge.hello.v1, src/netsync.lua), so:
+--   * a PC that sees a newer version on someone else's PC knows it is behind → a banner on its own screen
+--     (big for 20 s, then again every 10 minutes for 10 s; a line on the HUD all the time) – the online
+--     version gets the new program by leaving and rejoining the server, the installed app needs the new zip;
+--   * one PC writes into the server chat, once for every old program it sees (also for a 0.5.1 PC, which has no
+--     banner yet): the server admin or race director with the newest version, the one on the lowest server slot
+--     when there are several – so the chat is not flooded. Beállítások → „Régi program: üzenet a chatben”.
+
+local platform = require('src/platform')
+local callable = require('src/fn').callable
+
+local V = {}
+V.clockFn = nil
+local function clock() return (V.clockFn or os.clock)() end
+V.bigFor, V.repeatEvery, V.smallFor = 20, 600, 10
+V.chatGap = 3
+V.outdated = nil      -- { mine, newest, by (name), at, shownAt }
+V.notified = {}       -- [steamId or name .. '|' .. version] = true: already told in the chat
+V.sent = {}           -- chat messages sent (tests)
+local app = nil
+local nextCheck, lastChat = 0, -100
+
+function V.init(a) app = a end
+
+local function N() return app and app.netsync end
+local function E() return app and app.event end
+
+-- the connected peers with a version: { idx, name, version, role, steamId }
+local function peers()
+  local out = {}
+  local ns = N()
+  if not ns or not ns.peers then return out end
+  for idx, p in pairs(ns.peers) do
+    if ns.peer and ns.peer(idx) and type(p.appVersion) == 'string' and p.appVersion ~= '' then
+      out[#out + 1] = { idx = idx, name = p.name or '?', version = p.appVersion, role = p.role or '', steamId = p.steamId }
+    end
+  end
+  table.sort(out, function(a, b) return a.idx < b.idx end)
+  return out
+end
+V.peers = peers
+
+local function slotOf(i)
+  local ev = E()
+  if ev and ev.sessionOf then return ev.sessionOf(i) or i end
+  return i
+end
+
+-- Is this PC the one that writes into the chat? (admin or race director, newest version, lowest slot among them)
+function V.isAnnouncer()
+  if not app or not platform.online then return false end
+  if app.settings and app.settings.ui and app.settings.ui.versionChat == false then return false end
+  local ev = E()
+  local director = ev and ev.isDirector and ev.isDirector() or false
+  local role = platform.serverRole and platform.serverRole() or nil
+  if not (director or role == 'admin') then return false end
+  local mySlot = slotOf(0)
+  for _, p in ipairs(peers()) do
+    if (p.role == 'admin' or p.role == 'judge') and not platform.versionLess(p.version, app.version) then
+      local s = slotOf(p.idx)
+      if s and mySlot and s < mySlot then return false end
+    end
+  end
+  return true
+end
+
+-- Every frame (checks once a second).
+function V.update()
+  if not app then return end
+  local t = clock()
+  if t < nextCheck then return end
+  nextCheck = t + 1
+  local mine = app.version or ''
+  local newest, by = mine, nil
+  local list = peers()
+  for _, p in ipairs(list) do
+    if platform.versionLess(newest, p.version) then newest, by = p.version, p.name end
+  end
+  if newest ~= mine and platform.versionLess(mine, newest) then
+    if not V.outdated or V.outdated.newest ~= newest then
+      V.outdated = { mine = mine, newest = newest, by = by, at = t, shownAt = t }
+      if app.status then app.status(string.format('Régebbi program fut nálad (%s) – a szerveren már %s van. Lépj ki és vissza a szerverre (a telepített appnál: az új zip).', mine, newest), rgbm(1, 0.62, 0.22, 1), 20) end
+    end
+  else
+    V.outdated = nil
+  end
+  -- the chat: one PC tells everyone who runs an older program (once per pilot and version)
+  if V.outdated or not callable(ac.sendChatMessage) or t - lastChat < V.chatGap then return end
+  if not V.isAnnouncer() then return end
+  for _, p in ipairs(list) do
+    if platform.versionLess(p.version, mine) then
+      local key = tostring(p.steamId or p.name) .. '|' .. p.version
+      if not V.notified[key] then
+        V.notified[key] = true
+        lastChat = t
+        local msg = string.format('CHT Drift Judge: %s – régebbi program fut nálad (%s, a szerveren %s). Lépj ki és vissza a szerverre, vagy frissítsd a telepített appot.', p.name, p.version, mine)
+        if #msg > 190 then
+          local cut = 190
+          while cut > 1 and msg:byte(cut + 1) and msg:byte(cut + 1) >= 128 and msg:byte(cut + 1) < 192 do cut = cut - 1 end
+          msg = msg:sub(1, cut)
+        end
+        V.sent[#V.sent + 1] = msg
+        pcall(ac.sendChatMessage, msg)
+        return
+      end
+    end
+  end
+end
+
+-- The banner for the full-screen overlay (src/ui_call.lua): big at first, then every 10 minutes, or nil.
+function V.banner()
+  local o = V.outdated
+  if not o then return nil end
+  local t = clock()
+  local since = t - o.at
+  local show = since < V.bigFor or (since % V.repeatEvery) < V.smallFor
+  if not show then return nil end
+  return {
+    text = 'RÉGI PROGRAM – FRISSÍTS',
+    sub = string.format('Nálad %s fut, a szerveren már %s. Lépj ki és vissza a szerverre (telepített app: az új zip).', o.mine, o.newest),
+    big = since < V.bigFor,
+  }
+end
+
+-- One line for the HUD while this PC is behind.
+function V.hudText()
+  local o = V.outdated
+  if not o then return nil end
+  return string.format('Régi program (%s) – a szerveren %s: lépj ki és vissza', o.mine, o.newest)
+end
+
+function V._reset() V.outdated, V.notified, V.sent = nil, {}, {}; nextCheck, lastChat = 0, -100 end
+
+return V
+end
+
 __modules['src/visibility'] = function(...)
 -- CHT Drift Judge – what is drawn on the track, and when. Pure Lua (testable offline).
 --
@@ -22618,6 +22777,7 @@ local lang = require('src/lang')
 local replay3d = require('src/replay3d')   -- 0.5.1 (F42)
 local ui_tandem = require('src/ui_tandem') -- 0.5.2
 local camera = require('src/camera')       -- 0.5.2
+local versions = require('src/versions')   -- 0.5.2 (F65)
 local history = require('src/history')     -- 0.5.1 (F46, F47, F49)
 
 local app = {
@@ -22644,6 +22804,8 @@ app.practice = practice
 practice.init(app)
 app.camera = camera
 camera.init(app)
+app.versions = versions
+versions.init(app)
 -- 0.5.2: why a car model could not be loaded for the 3D replay (to the data sheet's Debug tab, once per car)
 local modelFailSent = {}
 replay3d.onFail = function(info)
@@ -23461,6 +23623,7 @@ local function updateFrame(dt)
   updatePassive()
   netsync.update()   -- hello with this PC's Steam ID (also while passive: only the online script knows it)
   if app.passive then return end
+  pcall(versions.update) -- 0.5.2 (F65): an older program here / on someone else's PC
   hotkeys()
   platform.updateAdmin()
   upload.update()

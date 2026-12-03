@@ -42,6 +42,7 @@ local lang = require('src/lang')
 local replay3d = require('src/replay3d')   -- 0.5.1 (F42)
 local ui_tandem = require('src/ui_tandem') -- 0.5.2
 local camera = require('src/camera')       -- 0.5.2
+local versions = require('src/versions')   -- 0.5.2 (F65)
 local history = require('src/history')     -- 0.5.1 (F46, F47, F49)
 
 local app = {
@@ -68,6 +69,8 @@ app.practice = practice
 practice.init(app)
 app.camera = camera
 camera.init(app)
+app.versions = versions
+versions.init(app)
 -- 0.5.2: why a car model could not be loaded for the 3D replay (to the data sheet's Debug tab, once per car)
 local modelFailSent = {}
 replay3d.onFail = function(info)
@@ -885,6 +888,7 @@ local function updateFrame(dt)
   updatePassive()
   netsync.update()   -- hello with this PC's Steam ID (also while passive: only the online script knows it)
   if app.passive then return end
+  pcall(versions.update) -- 0.5.2 (F65): an older program here / on someone else's PC
   hotkeys()
   platform.updateAdmin()
   upload.update()

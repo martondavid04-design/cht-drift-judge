@@ -24,7 +24,7 @@ schema.uiDefaults = {
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
   broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
-  language = 'hu', tandemMarks = true, replayModels = true, cameraWatchdog = true,
+  language = 'hu', tandemMarks = true, replayModels = true, cameraWatchdog = true, versionChat = true,
 }
 
 schema.groups = {
@@ -353,6 +353,9 @@ schema.items = {
   { key = 'cameraWatchdog', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kamera-őr (néző mód)', desc = 'Ha a kamera egy lement vagy újracsatlakozott autón ragad, a program visszaállítja: a követett pilóta új helyére, vagy ha nincs fent, a saját autódra. A kézi kameraváltást nem akadályozza.',
     effect = 'a kamera', keywords = 'kamera spectate néző beragad vissza' },
+  { key = 'versionChat', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Régi program: üzenet a chatben', desc = 'Ha valakinél régebbi programverzió fut, a szerver chatjébe egy üzenet megy neki (egyszer pilótánként és verziónként), hogy lépjen ki és vissza. Csak egy gép írja: a legújabb verziójú szerveradmin vagy versenyigazgató (több közül a legkisebb helyen ülő). A régi programot futtató gép képernyőjén magától is megjelenik a figyelmeztetés (F65).',
+    effect = 'a szerver chatje', keywords = 'verzió régi program frissítés chat figyelmeztetés' },
   { key = 'broadcastQuali', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kvali-táblázat a közvetítői HUD-on', desc = 'Kvalifikáció alatt a jobb oldalon a rangsor (az első 16). Tandem csata alatt nem látszik.',
     effect = 'a közvetítői HUD', keywords = 'stream rangsor tabella' },

@@ -168,7 +168,10 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   tartalék a doboz; `ui.replayModels`. A futás fejlécében `skin`.
 - `src/camera.lua`: `Cam.focus` (szabad kamerából előbb autókamera, ellenőrzés, 3 próba), `Cam.own`,
   kamera-őr (`ui.cameraWatchdog`), Ctrl+Shift+V (`controls` `own`); a nézett autó fél mp villanásra nem vált.
-- Tesztek: `tests/smoke_052.py` (90), a `smoke_040` / `smoke_041` elvárásai a 2 / 5 m-hez és a v2-höz igazítva.
+- F65 `src/versions.lua`: a hello-üzenetek verziójából `V.outdated` (ez a gép régi → `ui_call` felirat, HUD-sor,
+  állapotsor); a chatbe egy gép ír (`V.isAnnouncer`: admin / versenyigazgató, legújabb verzió, a legkisebb
+  szerver-hely), pilótánként és verziónként egyszer; `ui.versionChat`.
+- Tesztek: `tests/smoke_052.py` (105), a `smoke_040` / `smoke_041` elvárásai a 2 / 5 m-hez és a v2-höz igazítva.
 
 ## 0.5.2 (a táblázat scriptje) – Discord-üzenetek a gamingbot módján
 

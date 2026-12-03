@@ -549,6 +549,9 @@ function Live.drawHud(app)
   local k = type(ui_.hudScale) == 'number' and geom.clamp(ui_.hudScale, 0.75, 1.5) or 1
   local w = math.max(160, ui.availableSpaceX())
   Live.drawWatched(app, k)
+  -- 0.5.2 (F65): an older program than others on the server
+  local vt = app.versions and app.versions.hudText and app.versions.hudText() or nil
+  if vt then U.text(vt, 12 * k, U.col.orange, true) end
   if (ui_.testTag or '') ~= '' then U.text('teszt: ' .. tostring(ui_.testTag), 11 * k, U.col.purple) end
   Live.drawTandem(app, w, k)
   Live.drawDetails(app, w, false, k)

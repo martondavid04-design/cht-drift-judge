@@ -35,7 +35,7 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T121)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T122)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
@@ -93,6 +93,11 @@ TARTALOM
         újracsatlakozott (más helyen), őt követi tovább (Beállítások → „Kamera-őr”);
       – ha a kamera pár képkockára másik autóra ugrik, a nézett futás nem szakad meg (csak fél mp után vált).
     A kézi kameraváltást a program nem akadályozza. T120.
+  • F65 RÉGI PROGRAM FIGYELMEZTETÉS (a válasz: Igen): akinél régebbi programverzió fut, mint a szerveren
+    másnál, annak a képernyőjén „RÉGI PROGRAM – FRISSÍTS” (20 mp-ig nagyban, aztán 10 percenként), a HUD-on egy
+    sor és az állapotsorban is: lépj ki és vissza a szerverre (a telepített appnál: az új zip). A chatben a
+    legújabb verziójú szerveradmin vagy versenyigazgató gépe szól neki (egyszer pilótánként és verziónként; a
+    0.5.1-et futtatóknak is). Beállítások → „Régi program: üzenet a chatben”. T122.
   Az új részek angolul is (T121).
 
   B) A TÁBLÁZAT SCRIPTJÉBEN (Discord) – ehhez a játékot nem kell frissíteni
@@ -1717,6 +1722,12 @@ T121 – Az új részek angolul (0.5.2)
   sora, a 3D visszajátszás, a kamera gombjai.
   Elvárt: minden felirat angolul (a nevek maradnak); a szám „0.8 m” (magyarul „0,8 m”).
 
+T122 – Régi program figyelmeztetés (0.5.2, F65; 2 gép + admin)
+  Lépések: az egyik gép lépjen be a szerverre a frissítés ELŐTT (vagy fusson nála egy régebbi telepített app),
+  a másik (szerveradmin) a frissítés után.
+  Elvárt: a chatben az admin gépe egyszer szól: „<név> – régebbi program fut nálad (…, a szerveren 0.5.2)”.
+  Egy későbbi frissítésnél a régi 0.5.2-es gépen magától is megjelenik a „RÉGI PROGRAM – FRISSÍTS” felirat.
+
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 
 T15 – Harmadik egykerekes = nullás kör (1 futás)
@@ -1876,7 +1887,7 @@ a küszöböket, a pontozási arányt és a zónák távolságait.
   ① ajtó / ② tükör ................... ① ±25°; ② szög ±5° és a vonaltól 1,5 m-en belül
   Erős fékezés (jelzés) .............. a chase fékje 50% fölött 0,3 mp-ig driftben
   Szétesés (jelzés) .................. a chase 8° alatt vagy 5 m-nél messzebb fél mp-ig
-  Tandem panel, jelölések, valódi autó a visszajátszásban, kamera-őr ... be
+  Tandem panel, jelölések, valódi autó a visszajátszásban, kamera-őr, régi program üzenet a chatben ... be
   Bírói levonás ...................... 0 pont (a bíró írja be esetenként)
   Futások küldése a szerverre ........ be (csak AssettoServeren működik)
   Stílus drift nélkül ................ 0 pont (5 m-nél kevesebb drift)

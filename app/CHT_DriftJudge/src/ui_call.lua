@@ -4,7 +4,8 @@
 --   F08        after the own run: „ÉRVÉNYES FUTÁS” or „NULLÁS KÖR – reason” – also when the points are hidden
 --              from the pilots (pilotScores = 0: no number, only valid / zero);
 --   F29        „ÚJ EGYÉNI CSÚCS!” when the run beats the pilot's own best on this track / layout (only where the
---              points can be seen).
+--              points can be seen);
+--   F65        „RÉGI PROGRAM – FRISSÍTS” when someone on the server runs a newer version (0.5.2, src/versions.lua).
 -- Online: a transparent window over the whole screen (no inputs); installed app: ui.onUIFinale (or the HUD
 -- window with a full-screen clip rect).
 
@@ -93,6 +94,11 @@ function C.lines(app)
     elseif not scores then
       out[#out + 1] = { text = 'ÉRVÉNYES FUTÁS', size = 44, color = U.col.green, sub = 'a pontot a bírók látják' }
     end
+  end
+  -- 0.5.2 (F65): this PC runs an older program than others on the server
+  local vb = app.versions and app.versions.banner and app.versions.banner() or nil
+  if vb then
+    out[#out + 1] = { text = vb.text, size = vb.big and 44 or 26, color = U.col.orange, sub = vb.sub }
   end
   if #out == 0 then return nil end
   return out

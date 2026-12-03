@@ -7,7 +7,9 @@
   pilot's PC follows (start / stop / results);
   the 3D replay with the real car model (KN5 + skin, on the road), the box when it cannot load;
   the camera: out of the free camera, retries, the watchdog (car gone / reconnected), back to the own car
-  (button, Ctrl+Shift+V), a camera flicker does not abort the watched run.
+  (button, Ctrl+Shift+V), a camera flicker does not abort the watched run;
+  F65 (the client said Igen): an older program warns itself (banner, HUD, status) and one admin PC tells it in
+  the chat.
 
 Run: python3 tests/smoke_052.py   (after python3 tools/build.py)
 """
@@ -20,7 +22,7 @@ from harness import errors  # noqa: E402
 from smoke_038 import req, lua_list, online_base  # noqa: E402
 from smoke_040 import app_base, fake_clock, advance, receive_run, first, sent_with, drive_pair, ME  # noqa: E402
 from smoke_050 import COLLECT_UI, drawn_texts, left_hungarian  # noqa: E402
-from smoke_051 import COLLECT, drawn  # noqa: E402
+from smoke_051 import COLLECT, drawn, hello  # noqa: E402
 
 FAILS = []
 OKS = []
@@ -662,7 +664,92 @@ def english():
     check(not errors(g), 'hiba nélkül')
 
 
-SECTIONS = [tandem_measure, chase_points_messages, panel_everywhere, practice_pairs, replay_models, camera_fixes, english]
+def old_program():
+    print('F65 – régi program figyelmeztetés (képernyő, HUD, chat):')
+    # a pilot PC: someone on the server already has a newer program
+    L, g, stub, app = online_base({'layout': 'Teszt', 'pilotScores': 1}, steam_id=ME)
+    stub.addCar(2)
+    fake_clock(L)
+    L.execute(COLLECT_UI)
+    L.execute("""
+      STUB.chat = {}
+      ac.sendChatMessage = function(m) STUB.chat[#STUB.chat + 1] = m end
+      local rq = __CHT_REQUIRE__ or require
+      rq('src/versions').clockFn = function() return STUB.T end
+      rq('src/ui_call').clockFn = function() return STUB.T end
+    """)
+    V = req(L, 'src/versions')
+    C = req(L, 'src/ui_call')
+    hello(L, stub, 1, '76561198000000001', version=app.version)
+    stub.T = stub.T + 2
+    stub.frameStep(1 / 60)
+    check(V.outdated is None, 'ugyanaz a verzió: nincs figyelmeztetés')
+    hello(L, stub, 2, '76561198000000002', version='0.5.9')
+    stub.T = stub.T + 2
+    stub.frameStep(1 / 60)
+    check(V.outdated is not None and V.outdated.newest == '0.5.9' and V.outdated.mine == app.version, 'valakinél újabb (0.5.9): ez a gép régi programot futtat')
+    lines = C.lines(app)
+    texts = [str(lines[i].text) for i in range(1, len(lines) + 1)] if lines else []
+    check('RÉGI PROGRAM – FRISSÍTS' in texts, 'a képernyőn: „RÉGI PROGRAM – FRISSÍTS” (lépj ki és vissza)')
+    check('Régebbi program' in str(app.statusMessage) and '0.5.9' in str(app.statusMessage), 'az állapotsorban is szól')
+    g.STUB.drawn = L.table()
+    if g.script.drawUI:
+        g.script.drawUI()
+    hud = drawn_texts(g)
+    check(any('Régi program (' in str(x) for x in hud), 'a HUD-on egy sor, amíg régi')
+    stub.T = stub.T + 30
+    stub.frameStep(1 / 60)
+    lines = C.lines(app)
+    check(not lines or all('RÉGI PROGRAM' not in str(lines[i].text) for i in range(1, len(lines) + 1)), '20 mp után a nagy figyelmeztetés eltűnik (10 percenként visszajön)')
+    stub.T = stub.T + 600 - 30
+    stub.frameStep(1 / 60)
+    lines = C.lines(app)
+    check(lines is not None and any('RÉGI PROGRAM' in str(lines[i].text) for i in range(1, len(lines) + 1)), '10 perc múlva újra')
+    check(len(stub.chat) == 0, 'a régi gép maga nem ír a chatbe')
+    check(not errors(g), 'hiba nélkül (régi gép)')
+
+    # an admin PC with the newest program: tells the old ones in the chat, once each
+    L, g, stub, app = online_base({'layout': 'Teszt', 'pilotScores': 1}, steam_id=ME)
+    stub.addCar(2)
+    stub.addCar(3)
+    fake_clock(L)
+    stub.sim.isAdmin = True
+    stub.makeAdmin = True
+    L.execute("""
+      STUB.chat = {}
+      ac.sendChatMessage = function(m) STUB.chat[#STUB.chat + 1] = m end
+      local rq = __CHT_REQUIRE__ or require
+      rq('src/versions').clockFn = function() return STUB.T end
+    """)
+    for idx, sid in ((0, 4), (1, 6), (2, 7), (3, 2)):
+        stub.cars[idx].sessionID = sid
+    V = req(L, 'src/versions')
+    hello(L, stub, 1, '76561198000000001', version='0.5.1')
+    hello(L, stub, 2, '76561198000000002', version='0.4.3')
+    for _ in range(4):
+        stub.T = stub.T + 4
+        stub.frameStep(1 / 60)
+    chat = [str(stub.chat[i]) for i in range(1, len(stub.chat) + 1)]
+    check(len(chat) == 2 and 'Pilóta 1' in chat[0] and '0.5.1' in chat[0] and 'Pilóta 2' in chat[1] and '0.4.3' in chat[1],
+          'admin gép: a chatben szól a két régi programnak, egyszer-egyszer (%d üzenet)' % len(chat))
+    check(all(len(c.encode('utf-8')) <= 200 for c in chat), 'az üzenet rövid (a chat korlátja)')
+    for _ in range(3):
+        stub.T = stub.T + 4
+        stub.frameStep(1 / 60)
+    check(len(stub.chat) == 2, 'nem ismétli')
+    # another admin on a lower slot with the same program: only that one writes
+    hello(L, stub, 3, '76561198000000003', role='admin', version=app.version)
+    hello(L, stub, 1, '76561198000000001', version='0.5.0')
+    for _ in range(3):
+        stub.T = stub.T + 4
+        stub.frameStep(1 / 60)
+    check(V.isAnnouncer() is False and len(stub.chat) == 2, 'ha egy másik admin kisebb helyen ül, ő ír (itt nem megy új üzenet)')
+    app.settings.ui.versionChat = False
+    check(V.isAnnouncer() is False, 'Beállítások → „Régi program: üzenet a chatben” kikapcsolható')
+    check(not errors(g), 'hiba nélkül (admin gép)')
+
+
+SECTIONS = [tandem_measure, chase_points_messages, panel_everywhere, practice_pairs, replay_models, camera_fixes, old_program, english]
 
 
 def main():
