@@ -35,7 +35,8 @@ function sheet(name) {
 const props = {};
 const cache = {};
 const requests = [];
-let discordMode = 'ok'; // 'ok' | '404' | '429' | '400' (an old embed message: Discord does not turn it into components v2)
+let discordMode = 'ok'; // 'ok' | '404' | '429' | '429once' | 'bucket' | '400' (an old embed message: Discord does not turn it into components v2)
+let slept = 0;
 let msgCounter = 100;
 function blob(bytes, type, name) {
   let n = name || 'blob';
@@ -49,7 +50,9 @@ const UrlFetchApp = {
       const m = (opt.method || 'get').toLowerCase();
       if (m === 'patch' && discordMode === '404') return { getResponseCode: () => 404, getContentText: () => '{"message":"Unknown Message"}' };
       if (m === 'patch' && discordMode === '400') return { getResponseCode: () => 400, getContentText: () => '{"message":"Invalid Form Body"}' };
-      if (discordMode === '429') return { getResponseCode: () => 429, getContentText: () => '{"retry_after":1}' };
+      if (discordMode === '429') return { getResponseCode: () => 429, getContentText: () => '{"retry_after":0.2}' };
+      if (discordMode === '429once') { discordMode = 'ok'; return { getResponseCode: () => 429, getAllHeaders: () => ({ 'Retry-After': '1' }), getContentText: () => '{"message":"You are being rate limited.","retry_after":0.4,"global":false}' }; }
+      if (discordMode === 'bucket') { discordMode = 'ok'; return { getResponseCode: () => 200, getAllHeaders: () => ({ 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset-After': '1.5' }), getContentText: () => JSON.stringify({ id: String(msgCounter++) }) }; }
       if (m === 'delete') return { getResponseCode: () => 204, getContentText: () => '' };
       const id = m === 'patch' ? url.split('/messages/')[1].split('?')[0] : String(msgCounter++);
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id }) };
@@ -75,12 +78,13 @@ const sandbox = {
     base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
     newBlob: (s, t, n) => blob(Array.isArray(s) ? Buffer.from(s) : Buffer.from(String(s)), t, n), gzip: (b) => b,
+    sleep: (ms) => { slept += ms; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); },   // really waits (the script counts with Date.now())
   },
   ContentService: { createTextOutput: (t) => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
   UrlFetchApp, ScriptApp: {}, DriveApp: {},
 };
 const names = Object.keys(sandbox);
-const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, dcEventBoard_, dcEventMessage_, discordAdmin_, run_, dcTopKey_, dcEsc_, doGet, artTraceOn_ };');
+const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, dcEventBoard_, dcEventMessage_, discordAdmin_, run_, dcTopKey_, dcEsc_, doGet, artTraceOn_, dcSend_ };');
 const G = fn(...names.map((n) => sandbox[n]));
 
 let fails = 0;
@@ -217,8 +221,18 @@ check(r === 'törölve' && discordReqs().slice(-1)[0].method === 'delete' && dis
 check(G.dcAfterEvent_(evMsg(ev)) === 'kikapcsolva', '…és nem jön vissza');
 discordMode = '429';
 ev.discord = true;
+let q0 = discordReqs().length;
 r = G.dcAfterEvent_(evMsg(ev));
-check(r === 'hiba' && data['Debug'].some((row) => String(row['Üzenet']).indexOf('429') >= 0), 'Discord-korlát (429): hiba a Debug lapon, a következő mentésnél újra próbálja');
+check(r === 'hiba' && data['Debug'].some((row) => String(row['Üzenet']).indexOf('429') >= 0) && discordReqs().length - q0 === 5 && slept >= 1300,
+  'Discord-korlát (429) tartósan: 4-szer újra (retry_after szerint, 0,2 s-onként várva), aztán hiba a Debug lapon, a következő mentésnél újra próbálja');
+discordMode = '429once'; slept = 0; q0 = discordReqs().length;
+const r429 = G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
+check(r429.code === 200 && discordReqs().length - q0 === 2 && slept >= 400 && slept < 1000, 'egyszeri 429: retry_after (0,4 s) után újra, és elmegy');
+discordMode = 'bucket'; slept = 0;
+G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
+const s0 = slept;
+G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
+check(s0 === 0 && slept >= 1400, 'X-RateLimit-Remaining: 0 → a következő kérés kivárja a Reset-After-t (nem fut bele a 429-be)');
 discordMode = 'ok';
 check(G.dcAfterEvent_(evMsg(ev)) === 'elküldve', '…és utána elmegy');
 const stat = G.discordAdmin_({ do: 'status' });

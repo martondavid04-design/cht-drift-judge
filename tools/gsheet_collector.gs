@@ -607,10 +607,35 @@ function dcSend_(hook, method, msgId, msg) {
       opt.payload = JSON.stringify(body);
     }
   }
-  const res = UrlFetchApp.fetch(url, opt);
-  let data = null;
-  try { data = JSON.parse(res.getContentText() || 'null'); } catch (err) { data = null; }
+  // Discord's limits (a webhook: about 5 requests in 2 s and 30 in a minute): the answer's X-RateLimit headers say
+  // when the bucket is empty – the next request waits for it; HTTP 429: waits retry_after and tries again (at most
+  // 4 times, at most 20 s in all; longer – e.g. Cloudflare's block of a shared Google address – is given up).
+  let res = null, data = null, waited = 0;
+  for (let i = 0; ; i++) {
+    const wait = DC_RL_UNTIL - Date.now();
+    if (wait > 0) { Utilities.sleep(wait); waited += wait; }
+    res = UrlFetchApp.fetch(url, opt);
+    data = null;
+    try { data = JSON.parse(res.getContentText() || 'null'); } catch (err) { data = null; }
+    const remaining = dcHeader_(res, 'x-ratelimit-remaining'), reset = parseFloat(dcHeader_(res, 'x-ratelimit-reset-after'));
+    if (remaining === '0' && reset > 0) DC_RL_UNTIL = Date.now() + Math.ceil(reset * 1000) + 100;
+    if (res.getResponseCode() !== 429 || i >= 4) break;
+    let after = parseFloat(data && data.retry_after);
+    if (!(after >= 0)) after = parseFloat(dcHeader_(res, 'retry-after'));
+    if (!(after >= 0)) after = 2;
+    const ms = Math.ceil(after * 1000) + 150;
+    if (waited + ms > 20000) break;
+    DC_RL_UNTIL = Math.max(DC_RL_UNTIL, Date.now() + ms);
+  }
   return { code: res.getResponseCode(), data: data };
+}
+let DC_RL_UNTIL = 0;   // ms: the webhook's bucket is empty until then (within one run)
+function dcHeader_(res, name) {
+  let h = null;
+  try { h = res.getAllHeaders ? res.getAllHeaders() : (res.getHeaders ? res.getHeaders() : null); } catch (err) { h = null; }
+  if (!h) return '';
+  for (const k in h) if (String(k).toLowerCase() === name) return String(Array.isArray(h[k]) ? h[k][0] : h[k]);
+  return '';
 }
 // a new message, or the old one edited (deleted meanwhile: a new one; an old embed message that Discord does not turn
 // into the new kind: deleted and posted again, as the bot's edit_or_replace). The message's id or null.
@@ -1176,7 +1201,7 @@ function dcDemoSend_(D, notes) {
     if (!hook) return null;
     if (notes) { dcSend_(hook, 'post', null, { components: [dcCard_(0x5865F2, DC_DEMO_NOTES[key][0], DC_DEMO_NOTES[key][1], '')], silent: true }); Utilities.sleep(700); }
     const r = dcSend_(hook, 'post', null, msg);
-    out.push(key + ': ' + r.code);
+    out.push(key + ': ' + r.code + (r.code === 200 ? '' : ' ' + JSON.stringify(r.data).slice(0, 160)));
     Utilities.sleep(900);
     return r.data && r.data.id;
   };
@@ -1188,7 +1213,7 @@ function dcDemoSend_(D, notes) {
   const qid = send(hEv, 'quali', dcEventMessage_(D.quali, dcEventBoard_(D.quali), true));
   if (qid && hEv) {   // the live line moves on: the picture stays
     const k = dcSend_(hEv, 'patch', qid, dcEventMessage_(D.quali2, dcEventBoard_(D.quali2), false));
-    out.push('kvali élő sor: ' + k.code);
+    out.push('kvali élő sor: ' + k.code + (k.code === 200 ? '' : ' ' + JSON.stringify(k.data).slice(0, 160)));
     Utilities.sleep(700);
   }
   send(hEv, 'bracket', dcEventMessage_(D.bracket, dcEventBoard_(D.bracket), true));
