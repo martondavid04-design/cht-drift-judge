@@ -8,6 +8,8 @@ local bracket = require('src/bracket')
 local decelmap = require('src/decelmap')
 local checklist = require('src/checklist')
 local History = require('src/history')
+local TP = require('src/ui_tandem')
+local tandem = require('src/tandem')
 
 local V = {}
 
@@ -439,20 +441,23 @@ end
 local function liveBox(app, E)
   local tr = E.tracker
   if not tr then return end
-  local lv = tr:live()
   U.text('Mérés ezen a gépen', 13, U.col.text, true)
   if tr.state == 'armed' then
     U.text(string.format('Vár: %s (lead) áthalad a START vonalon…', tostring(tr.cars.leadName)), 13, U.col.yellow)
-    return
   end
+  -- 0.5.2: the tandem panel (the client's video); the gap from the chase pilot's own PC when it is fresh (F19)
+  local gap, src = nil, nil
+  if E.proxNow then
+    local d, _, s0 = E.proxNow()
+    if s0 == 'chase' then gap, src = d, s0 end
+  end
+  local lv = TP.data(tr, gap)
+  TP.draw(lv, nil, 0.9, { title = src == 'chase' and 'a chase gépéről' or nil })
   if not lv then return end
-  local d = lv.prox
-  local col = d == nil and U.col.dim or (d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange))
-  U.text(d and string.format('Közelség: %.1f m', d) or 'Közelség: –', 22, col, true)
-  ui.sameLine(0, 18)
-  U.text(string.format('Lead %.0f° · %.0f km/h   Chase %.0f° · %.0f km/h', lv.leadAngle or 0, lv.leadSpeed or 0, lv.chaseAngle or 0, lv.chaseSpeed or 0), 14, U.col.text)
+  U.text(string.format('Lead %.0f° · %.0f km/h   Chase %.0f° · %.0f km/h', lv.leadAngle or 0, lv.leadSpeed or 0, lv.chaseAngle or 0, lv.chaseSpeed or 0), 13, U.col.text)
   if lv.contacts > 0 then ui.sameLine(0, 14); U.text(string.format('KONTAKTUS: %d', lv.contacts), 14, U.col.red, true) end
   if lv.pass then ui.sameLine(0, 14); U.text('ELŐZÉS', 14, U.col.orange, true) end
+  if lv.straight then ui.sameLine(0, 14); U.text('A CHASE KIEGYENESEDETT', 14, U.col.red, true) end
 end
 
 local function resultLine(label, r, own)
@@ -526,8 +531,15 @@ local function runCard(app, E, b, run, measuredHere)
     (run.measured and run.measured.chase) and ' (a chase gépének közelségével)' or ''), 13, U.col.purple, true)
   resultLine('  solo mérés: ', s.chaseResult, run.chaseOwn)
   local p = s.prox or {}
-  U.text(string.format('  Közelség: átlag %s · legkisebb %s · 3 m-en belül %s · 3–4 m %s · 4 m fölött %s', m1(p.avg), m1(p.min), pct(p.near), pct(p.weak), pct(p.far)), 12,
-    (p.avg or 99) <= 3 and U.col.green or ((p.avg or 99) <= 4 and U.col.yellow or U.col.orange))
+  U.text(string.format('  Közelség: átlag %s · legkisebb %s · %g m-en belül %s · %g–%g m %s · %g m fölött %s', m1(p.avg), m1(p.min), tandem.near, pct(p.near), tandem.near, tandem.weak, pct(p.weak), tandem.weak, pct(p.far)), 12,
+    TP.bandColor(tandem.band(p.avg or 99)))
+  -- 0.5.2: ① ② ③ (the client's video), hard braking, break-ups
+  if s.aim then
+    U.text(string.format('  ① ajtó %s · ② tükör (szög és vonal) %s · ③ %g m-en belül %s%s', pct(s.aim.door), pct(s.aim.mirror), tandem.near, pct(s.aim.dist),
+      (s.scores and s.scores.prox) and string.format(' · közelség-pont %s', pct(s.scores.prox)) or ''), 12, U.col.dim)
+    U.tip(string.format('① a chase orra a lead ajtaja felé mutat (±%g°), ② ugyanaz a szög (±%g°) és vonal (%g m-en belül), ③ %g m-en belül – a bírált idő hány százalékában. A pontjavaslatban: közelség (minél közelebb, annál több) 40%%, szög 20%%, vonal 20%%, ① 20%%.',
+      tandem.doorAngle, tandem.mirrorAngle, tandem.mirrorLine, tandem.near))
+  end
   local init = s.init or {}
   U.text(init.diff and string.format('  Indítás: %+.2f s a leadhez képest%s', init.diff, init.late and ' – KÉSŐBB indított' or '')
     or (init.late and '  Indítás: a chase nem indított driftet' or '  Indítás: –'), 12, init.late and U.col.orange or U.col.dim)
@@ -545,8 +557,9 @@ local function runCard(app, E, b, run, measuredHere)
     for _, role in ipairs({ 'chase', 'lead' }) do
       local m = ms[role]
       if m then
-        U.text(string.format('  %s gépe (%s): közelség átlag %s · legkisebb %s · 3 m-en belül %s · 3–4 m %s · 4 m fölött %s', tostring(m.by), role == 'lead' and 'lead' or 'chase',
-          m1(m.proxAvg), m1(m.proxMin), pct(m.near), pct(m.weak), pct(m.far)), 12, (m.proxAvg or 99) <= 3 and U.col.green or ((m.proxAvg or 99) <= 4 and U.col.yellow or U.col.orange))
+        U.text(string.format('  %s gépe (%s): közelség átlag %s · legkisebb %s · közel %s · közepes %s · messze %s', tostring(m.by), role == 'lead' and 'lead' or 'chase',
+          m1(m.proxAvg), m1(m.proxMin), pct(m.near), pct(m.weak), pct(m.far)), 12, TP.bandColor(tandem.band(m.proxAvg or 99)))
+        if m.door ~= nil then U.text(string.format('    ① %s · ② %s · ③ %s · közelség-pont %s', pct(m.door), pct(m.mirror), pct(m.dist), pct(m.pscore)), 12, U.col.dim) end
         local parts = {}
         if m.contacts and m.contacts > 0 then parts[#parts + 1] = string.format('kontaktus %d (%s)', m.contacts, m.fault == 'lead' and 'a lead hibája lehet' or 'a chase hibája lehet') end
         if m.mapCount and m.mapCount > 0 then
@@ -753,7 +766,14 @@ local function battleView(app, E, ev)
       local idx = carOf(side)
       ui.sameLine(0, 6)
       if U.button(string.format('%s (%s)##evCam_%s', tostring(b[side]), side == leadSide and 'lead' or 'chase', side), 0, idx == nil,
-        'A kamera erre az autóra vált (A13: az 1. bíró a leadet, a 2. a chase-t nézi).') then pcall(ac.focusCar, idx) end
+        'A kamera erre az autóra vált (A13: az 1. bíró a leadet, a 2. a chase-t nézi).') then
+        if app.camera then app.camera.focus(idx) else pcall(ac.focusCar, idx) end
+      end
+    end
+    -- 0.5.2: always a way back
+    ui.sameLine(0, 6)
+    if U.button('Saját autó##evCamOwn', 0, false, 'A kamera vissza a saját autódra (ha beragadt egy másik autón is). Gyorsbillentyű: Ctrl+Shift+V.') then
+      if app.camera then app.camera.own() else pcall(ac.focusCar, 0) end
     end
     -- F09 / F18: the camera switches by itself when a run is armed
     local auto = app.settings.ui.autoCamera ~= false

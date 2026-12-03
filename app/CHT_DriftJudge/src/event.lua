@@ -55,7 +55,7 @@ E.onArmed = nil            -- F09 / F18: set by the app – function(info) when 
 E.season = { state = 'none' } -- F06: the championship standings read from the data sheet
 
 local app = nil
-local liveFn, voteFn, dedFn, measFn = nil, nil, nil, nil
+local liveFn, voteFn, dedFn, measFn, measFn1 = nil, nil, nil, nil, nil
 local callFn, proxFn = nil, nil
 local saveAt, savingRev, savedRev = nil, nil, 0
 local nextFetchAt, nextListAt = math.huge, math.huge
@@ -572,7 +572,8 @@ local function storeSummary(s)
     contacts = contacts, contactCount = #(s.contacts or {}), init = s.init, angle = s.angle, line = s.line,
     pass = s.pass and { t = s.pass.t } or nil, incomplete = s.incomplete, warnings = s.warnings, restarts = s.restarts,
     map = { has = s.map and s.map.has, violations = viol, count = #(s.map and s.map.violations or {}) },
-    scores = s.scores,
+    scores = s.scores, aim = s.aim, brakes = s.brakes, breaks = s.breaks, -- 0.5.2
+    leadCar = s.leadCar, chaseCar = s.chaseCar, leadSkin = s.leadSkin, chaseSkin = s.chaseSkin,
   }
 end
 E.storeSummary = storeSummary
@@ -848,14 +849,27 @@ function E.deductionTotal(run, target)
 end
 
 -- Suggested chase points of a run: with the chase's own PC's proximity when it came (0.4.1: more exact,
--- its own car is not an interpolated remote one), else the director's measurement.
+-- its own car is not an interpolated remote one), else the director's measurement. 0.5.2: the proximity points
+-- are continuous (the closer, the more) and ① (the nose at the lead's door) counts too – from the chase's PC
+-- when its program sent them (tmes.v2), else the director's; a run saved before 0.5.2 keeps its old formula.
 function E.chasePoints(r)
   local s = r.summary or {}
   local m = r.measured and r.measured.chase
-  if not m or not s.scores or (s.chasePts or 0) <= 0 or not m.near then return s.chasePts or 0 end
-  local prox = (m.near or 0) + 0.5 * (m.weak or 0)
-  local pts = 40 * (0.5 * prox + 0.25 * (s.scores.angle or 0) + 0.25 * (s.scores.line or 0))
-  if s.init and s.init.late then pts = pts * 0.9 end
+  if not m or not s.scores or (s.chasePts or 0) <= 0 then return s.chasePts or 0 end
+  local pts
+  if s.scores.door == nil then
+    if not m.near then return s.chasePts or 0 end
+    local prox = (m.near or 0) + 0.5 * (m.weak or 0)
+    pts = 40 * (0.5 * prox + 0.25 * (s.scores.angle or 0) + 0.25 * (s.scores.line or 0))
+    if s.init and s.init.late then pts = pts * 0.9 end
+  else
+    local prox = m.pscore
+    if prox == nil and m.proxAvg then prox = tandem.proxPoints(m.proxAvg) end -- an older program's message
+    if prox == nil then return s.chasePts or 0 end
+    local door = m.door
+    if door == nil then door = s.scores.door or 0 end
+    pts = tandem.chaseFrom({ prox = prox, angle = s.scores.angle, line = s.scores.line, door = door }, s.init and s.init.late)
+  end
   return math.floor(pts * 10 + 0.5) / 10
 end
 
@@ -895,13 +909,19 @@ local function liveLayout()
 end
 
 -- A pilot's PC → the director: the run as it was measured there (fractions as 0–200, −1 / 255 = none).
-local function measLayout()
+-- 0.5.2: v2 adds the continuous proximity points (pscore), ① ② ③ shares, hard braking and break-ups; v1 is
+-- still received (a PC with an older program).
+local function measLayout(v2)
   local S = ac.StructItem
-  return { S.key('cht.driftjudge.tmes.v1'), eventId = S.string(24), battle = S.string(8), run = S.byte(), role = S.byte(),
+  local l = { S.key(v2 and 'cht.driftjudge.tmes.v2' or 'cht.driftjudge.tmes.v1'), eventId = S.string(24), battle = S.string(8), run = S.byte(), role = S.byte(),
     proxAvg = S.float(), proxMin = S.float(), near = S.byte(), weak = S.byte(), far = S.byte(),
     contacts = S.byte(), contactT = S.float(), fault = S.byte(), initDiff = S.float(), angleDiff = S.float(), lineDev = S.float(),
     pass = S.byte(), mapCount = S.byte(), mColor = S.byte(), mKind = S.byte(), mFrom = S.float(), mTo = S.float(),
     solo = S.float(), soloZero = S.byte(), zeroReason = S.string(24) }
+  if v2 then
+    l.pscore, l.door, l.mirror, l.dist, l.brakes, l.breaks = S.byte(), S.byte(), S.byte(), S.byte(), S.byte(), S.byte()
+  end
+  return l
 end
 
 -- Fingerprint of a name (31-multiplier rolling hash, fits a uint32).
@@ -1025,6 +1045,8 @@ function E.sendMeasure(key, role, s)
     mColor = v1 and colorCodes[v1.color] or 0, mKind = v1 and kindCodes[v1.kind] or 0, mFrom = opt(v1 and v1.from), mTo = opt(v1 and v1.to),
     solo = opt(res and res.final), soloZero = res and res.zero and 1 or 0,
     zeroReason = tostring(res and res.zeroReasons and res.zeroReasons[1] or ''):sub(1, 23),
+    pscore = frac(s.scores and s.scores.prox), door = frac(s.aim and s.aim.door), mirror = frac(s.aim and s.aim.mirror),
+    dist = frac(s.aim and s.aim.dist), brakes = math.min(254, s.brakes or 0), breaks = math.min(254, s.breaks or 0),
   }
   local ok, r = pcall(measFn, msg)
   return ok and r ~= false
@@ -1045,6 +1067,9 @@ function E.receiveMeasure(sender, msg)
     initDiff = unopt(msg.initDiff), angleDiff = unopt(msg.angleDiff), lineDev = unopt(msg.lineDev), pass = msg.pass == 1,
     mapCount = tonumber(msg.mapCount) or 0, solo = unopt(msg.solo), soloZero = msg.soloZero == 1,
     zeroReason = tostring(msg.zeroReason or ''), at = now(),
+    -- 0.5.2 (tmes.v2; nil from an older program)
+    pscore = unfrac(msg.pscore), door = unfrac(msg.door), mirror = unfrac(msg.mirror), dist = unfrac(msg.dist),
+    brakes = msg.brakes ~= nil and tonumber(msg.brakes) or nil, breaks = msg.breaks ~= nil and tonumber(msg.breaks) or nil,
   }
   if m.mapCount > 0 and colorNames[tonumber(msg.mColor) or 0] then
     m.map1 = { color = colorNames[msg.mColor], kind = kindNames[tonumber(msg.mKind) or 0] or 'drop', from = unopt(msg.mFrom), to = unopt(msg.mTo) }
@@ -1450,8 +1475,10 @@ function E.update(dt)
       E.tracker, E.trackKey = nil, nil
     elseif E.tracker.state == 'done' then
       local s = E.tracker.summary
+      local cs = E.tracker.cars or {}
       E.lastPaths = { key = E.trackKey, lead = E.tracker.path, chase = E.tracker.chasePath, at = clock(),
-        leadName = E.tracker.cars and E.tracker.cars.leadName, chaseName = E.tracker.cars and E.tracker.cars.chaseName }
+        leadName = cs.leadName, chaseName = cs.chaseName, leadCar = cs.leadCar, chaseCar = cs.chaseCar, leadSkin = cs.leadSkin, chaseSkin = cs.chaseSkin,
+        leadBottom = cs.leadBottom, chaseBottom = cs.chaseBottom }
       if E.isDirector() then
         recordRun(s)
       else
@@ -1511,8 +1538,10 @@ function E.init(a)
   if okV then voteFn = v end
   local okD, d = pcall(ac.OnlineEvent, dedLayout(), wrap(E.receiveDeduction), namespace())
   if okD then dedFn = d end
-  local okM, m = pcall(ac.OnlineEvent, measLayout(), wrap(E.receiveMeasure), namespace())
+  local okM, m = pcall(ac.OnlineEvent, measLayout(true), wrap(E.receiveMeasure), namespace())
   if okM then measFn = m end
+  local okM1, m1 = pcall(ac.OnlineEvent, measLayout(false), wrap(E.receiveMeasure), namespace())
+  if okM1 then measFn1 = m1 end
   local okC, c = pcall(ac.OnlineEvent, callLayout(), wrap(E.receiveCall), namespace())
   if okC then callFn = c end
   local okP, pf = pcall(ac.OnlineEvent, proxLayout(), wrap(E.receiveProx), namespace())

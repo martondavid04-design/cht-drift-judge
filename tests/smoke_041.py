@@ -61,13 +61,14 @@ def pilot_measures():
     stub.deliverFrom(1, 'cht.driftjudge.evt.v1', L.table_from(msg))
     check(E.tracker is not None and E.trackMine == 'chase', 'a saját autója a csatában van: ő is méri (chase)')
     check(E.live.a == 'Pilóta 2' and E.live.b == 'Teszt Pilóta', 'a nevek a szerver-azonosítóból (8 → Pilóta 2, 6 → saját)')
-    n0 = len(sent_with(stub, 'cht.driftjudge.tmes.v1'))
+    # (0.5.2: the measurement goes as tmes.v2 – with the continuous proximity points and ① ② ③; 2 / 5 m bands)
+    n0 = len(sent_with(stub, 'cht.driftjudge.tmes.v2'))
     drive_pair(L, g, 2, 0)
-    ms = sent_with(stub, 'cht.driftjudge.tmes.v1')
+    ms = sent_with(stub, 'cht.driftjudge.tmes.v2')
     check(len(ms) == n0 + 1, 'a futás végén elküldi a mérését a versenyigazgatónak')
     m = ms[-1] if ms else None
-    check(m is not None and m.role == 2 and m.battle == 'r1b1' and m.run == 1 and 0 < m.proxAvg < 3 and m.near > 150,
-          'a mérés: chase, 1. futás, közelség átlag %.2f m, 3 m-en belül %s/200' % (m.proxAvg if m else -1, m.near if m else '–'))
+    check(m is not None and m.role == 2 and m.battle == 'r1b1' and m.run == 1 and 0 < m.proxAvg < 3 and m.near + m.weak > 190 and 0 < m.pscore <= 200,
+          'a mérés: chase, 1. futás, közelség átlag %.2f m, 5 m-en belül %s/200, közelség-pont %s/200' % (m.proxAvg if m else -1, (m.near + m.weak) if m else '–', m.pscore if m else '–'))
     check(E.tracker is None and E.localRuns['r1b1#1'] is not None, 'a saját mérése megmarad ezen a gépen is')
     # a pilot who is not in the battle does not measure
     msg2 = dict(msg, carA=3, carB=8, run=2)

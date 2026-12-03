@@ -465,6 +465,11 @@ function D.drawTab(app)
   ui.sameLine(0, 16)
   if U.button('Másolás táblázatként##drvCopy', 0, withRuns == 0, 'A rangsor a vágólapra kerül (tabulátorral elválasztva): beilleszthető táblázatba, Challonge-ba, Discordra.') then copyTable(app, list) end
   filter = U.searchBox('drvFlt', 'Keresés: pilóta neve…', filter, 260)
+  -- 0.5.2: back from following someone (also when the camera got stuck)
+  if app.camera and (app.watchedCar or 0) ~= 0 then
+    ui.sameLine(0, 12)
+    if U.button('Kamera: vissza a saját autómhoz##drvOwn', 0, false, 'A kamera vissza a saját autódra (Ctrl+Shift+V).') then app.camera.own() end
+  end
   if app.roles and app.roles.canAssign() then
     U.wrapped('Szerveradminként itt jelölheted ki a bírókat és a közvetítő gépet (Pilóta / Bíró / Közvetítő): a program a Steam ID-t magától kezeli, és a választás minden CHT szerveren, a későbbi belépéseknél is megmarad. Szerepek: ' .. app.roles.stateText() .. '.', 12, U.col.dim)
   end
@@ -517,7 +522,7 @@ function D.drawTab(app)
         if d.carIndex ~= nil and d.connected and callable(ac.focusCar) then
           ui.sameLine(800)
           if U.button('Követés##fc_' .. d.name, 80, false, 'A kamera erre az autóra vált (nézőként / bíróként): a program ezt az autót pontozza és mutatja a HUD-on.') then
-            pcall(ac.focusCar, d.carIndex)
+            if app.camera then app.camera.focus(d.carIndex) else pcall(ac.focusCar, d.carIndex) end
           end
         end
         roleButtons(app, d)

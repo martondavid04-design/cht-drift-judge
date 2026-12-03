@@ -13,6 +13,16 @@
 --   decel map:  the lead's green / orange / red sections (src/decelmap.lua);
 --   incompletes: spin (over-rotation), two wheels off, reset, stop drifting, leaving the run (DM 1.12).
 -- The points shown (lead max 60, chase max 40) are only a suggestion: the judges vote (A03, A13).
+--
+-- 0.5.2 (the client's tandem video, 2026-12-03): the three things a chase does, live every frame:
+--   ① door:   the chase's nose points at the lead's door (the side of the lead facing it), ±doorAngle;
+--   ② mirror: the same angle (±mirrorAngle) and the same line (≤ mirrorLine from the lead's path);
+--   ③ gap:    within `near` (2 m).
+-- The gap colours: up to 2 m green, 2–5 m orange, above 5 m red (the client: „2 / 5 m”). Proximity points are
+-- continuous: the closer, the more (full up to proxFull, none from proxZero). The chase suggestion counts ①
+-- too (the client: „az 1. változtassa a pontokat”); ② and ③ are only shown (the angle, line and proximity parts
+-- were in it already). Also: hard braking of the chase in a drift (the most common mistake) and how often the
+-- pair broke up (the chase straightened, or the gap grew above 5 m).
 
 local geom = require('src/geom')
 local scoring = require('src/scoring')
@@ -20,13 +30,35 @@ local telemetry = require('src/telemetry')
 local decelmap = require('src/decelmap')
 
 local T = {}
+local function clampN(v, a, b) return math.max(a, math.min(b, v)) end
 
-T.near, T.weak = 3, 4          -- m: up to 3 m good, 3–4 m weak („gyenge”), above 4 m far (A14 / A17)
+T.near, T.weak = 2, 5          -- m: up to 2 m good (green), 2–5 m weak (orange), above 5 m far (red) – 0.5.2
+T.proxFull, T.proxZero = 0.5, 5 -- m: proximity points 100 % up to 0.5 m, then less and less, 0 from 5 m
+T.weights = { prox = 0.4, angle = 0.2, line = 0.2, door = 0.2 } -- chase suggestion (0.5.2: + ① door; 2 : 1 : 1 kept)
+T.doorAngle = 25               -- °: ① the chase's nose points at the lead's door within this
+T.mirrorAngle = 5              -- °: ② the same angle within this …
+T.mirrorLine = 1.5             -- m: … and the chase this close to the lead's line
+T.brakeHard = 0.5              -- the chase's brake pedal above this …
+T.brakeTime = 0.3              -- s: … for this long in a drift = hard braking
+T.breakTime = 0.5              -- s: the pair is broken up (chase straight or > weak m) for this long = one break-up
 T.stopDriftAngle = 8           -- °: below this (at speed) for stopDriftTime = stopped drifting
 T.stopDriftTime = 1.0
 T.passAhead = 1.0              -- m: the chase's front is this far ahead of the lead's front (along its direction)
 T.passTime = 0.5
 T.endWait = 8                  -- s: after the first car finished, wait at most this for the other
+
+-- Proximity points of one gap (0–1): the closer, the more.
+function T.proxPoints(d)
+  if d == nil then return 0 end
+  return clampN((T.proxZero - d) / (T.proxZero - T.proxFull), 0, 1)
+end
+-- Which band a gap is in: 'near' (green) | 'weak' (orange) | 'far' (red)
+function T.band(d)
+  if d == nil then return nil end
+  if d <= T.near then return 'near' end
+  if d <= T.weak then return 'weak' end
+  return 'far'
+end
 
 local function clamp(v, a, b) return math.max(a, math.min(b, v)) end
 
@@ -82,6 +114,44 @@ function T.touching(a, b)
   return overlap(outline(a), outline(b))
 end
 
+-- ① The lead's door – the middle of its side facing the chase – and how far (°) the chase's nose points from it.
+-- Returns aimError, doorX, doorZ, noseX, noseZ (nil without the outlines). The sides: front-left + rear-left and
+-- front-right + rear-right are always the same side of the car (src/telemetry.lua takes them from the AABB).
+function T.doorAim(L, C)
+  if not hasOutline(L) or not hasOutline(C) then return nil end
+  local lmx, lmz = (L.flx + L.rlx) / 2, (L.flz + L.rlz) / 2
+  local rmx, rmz = (L.frx + L.rrx) / 2, (L.frz + L.rrz) / 2
+  local nx, nz = (C.flx + C.frx) / 2, (C.flz + C.frz) / 2
+  local left = geom.dist(nx, nz, lmx, lmz) <= geom.dist(nx, nz, rmx, rmz)
+  local dx, dz = left and lmx or rmx, left and lmz or rmz
+  local hx, hz = nx - (C.rlx + C.rrx) / 2, nz - (C.rlz + C.rrz) / 2
+  local hl = math.sqrt(hx * hx + hz * hz)
+  if hl < 0.5 then return nil end
+  local vx, vz = dx - nx, dz - nz
+  local vl = math.sqrt(vx * vx + vz * vz)
+  if vl < 0.3 then return 0, dx, dz, nx, nz end -- the nose is at the door
+  local c = clampN((hx * vx + hz * vz) / (hl * vl), -1, 1)
+  return math.deg(math.acos(c)), dx, dz, nx, nz
+end
+
+-- The chase's distance from the lead's path (the last 60 m of it), signed: + = to the right of the lead's
+-- direction of travel, − = to the left (the panel moves the chase's icon by it).
+local function lineDev(path, x, z)
+  local best, bi = math.huge, nil
+  for i = #path, math.max(1, #path - 120), -1 do
+    local q = path[i]
+    local dd = geom.dist(q.x, q.z, x, z)
+    if dd < best then best, bi = dd, i end
+  end
+  if not bi then return nil, nil end
+  local a, b = path[math.max(1, bi - 1)], path[math.min(#path, bi + 1)]
+  local tx, tz = b.x - a.x, b.z - a.z
+  local q = path[bi]
+  local cross = tx * (z - q.z) - tz * (x - q.x)
+  return best, cross > 0 and -best or best
+end
+T.lineDev = lineDev
+
 local function angleOf(s, cfg)
   if (s.spd or 0) < cfg.minSpeed then return 0, 0 end
   local a, dir = geom.driftAngle(s.lvx or 0, s.lvz or 0)
@@ -115,6 +185,21 @@ function T.new(cars, compiled, cfg, opts)
     state = 'armed', t = 0,
     own = { lead = {}, chase = {} },
   }, { __index = T })
+  -- 0.5.2: the two cars' models and skins (the 3D replay shows the real cars)
+  for _, role in ipairs({ 'lead', 'chase' }) do
+    local idx = cars[role]
+    if idx ~= nil and cars[role .. 'Car'] == nil then
+      local okI, id = pcall(ac.getCarID, idx)
+      local okS, sk = pcall(function() return ac.getCarSkinID(idx) end)
+      cars[role .. 'Car'] = okI and type(id) == 'string' and id or nil
+      cars[role .. 'Skin'] = okS and type(sk) == 'string' and sk or nil
+      local okB, bottom = pcall(function()
+        local c = ac.getCar(idx)
+        return c.aabbCenter.y - c.aabbSize.y / 2
+      end)
+      cars[role .. 'Bottom'] = okB and type(bottom) == 'number' and bottom or nil
+    end
+  end
   self.judges = {
     lead = scoring.newJudge(compiled, cfg, { steerLock = opts.steerLead or 450 }),
     chase = scoring.newJudge(compiled, cfg, { steerLock = opts.steerChase or 450 }),
@@ -129,7 +214,12 @@ function T:resetStats()
   self.results = {}
   self.ended = {}
   self.firstEndT = nil
-  self.prox = { sum = 0, time = 0, near = 0, weak = 0, far = 0, min = math.huge, max = 0, series = {}, nextSeries = 0, now = nil }
+  self.prox = { sum = 0, time = 0, near = 0, weak = 0, far = 0, min = math.huge, max = 0, series = {}, nextSeries = 0, now = nil, pts = 0 }
+  self.aim = { door = 0, mirror = 0, dist = 0 }      -- 0.5.2: seconds with ① ② ③ while judged
+  self.flags = { door = false, mirror = false, dist = false, straight = false, far = false }
+  self.brakes, self.brakeT, self.braking = 0, 0, false
+  self.breaks, self.breakT, self.broken = 0, 0, false
+  self.lineNow, self.lineSigned, self.aimErr, self.door = nil, nil, nil, nil
   self.contacts = {}
   self.inContact, self.contactLastT = false, -100
   self.init = {}
@@ -191,15 +281,18 @@ function T:update(dt, getCar)
       end
     end
   end
+  local al, dl = angleOf(L, cfg)
+  local ac_, dc = angleOf(C, cfg)
+  self.dirs = { lead = dl, chase = dc }
   if not self.started then
     self.prox.now = T.proximity(L, C)
+    self.aimErr, self.door = T.doorAim(L, C), nil
+    self.flags = { door = false, mirror = false, dist = self.prox.now <= T.near, straight = false, far = self.prox.now > T.weak }
     return
   end
   local jl, jc = self.judges.lead, self.judges.chase
   local judgingL = jl.state == 'judging'
   local judgingC = jc.state == 'judging'
-  local al, dl = angleOf(L, cfg)
-  local ac_, dc = angleOf(C, cfg)
 
   -- lead's path (for the chase's line) and a short history of the lead (for contacts)
   -- (0.5.1, F42: with the car's heading – front bumper middle minus rear – for the 3D replay)
@@ -232,28 +325,56 @@ function T:update(dt, getCar)
   -- proximity, angle, line: while the lead is being judged and the chase is on course
   local d = T.proximity(L, C)
   self.prox.now = d
+  -- 0.5.2: ① ② ③ now (the panel shows them every frame; they are counted while judged)
+  local drifting = al >= cfg.angleMin and ac_ >= cfg.angleMin
+  local best, signed = lineDev(self.path, C.px, C.pz)
+  self.lineNow, self.lineSigned = best, signed
+  local aimErr, doorX, doorZ, noseX, noseZ = T.doorAim(L, C)
+  self.aimErr = aimErr
+  self.door = doorX and { x = doorX, z = doorZ, nx = noseX, nz = noseZ } or nil
+  local straight = self.init.chase ~= nil and (C.spd or 0) > 20 and ac_ < T.stopDriftAngle
+  self.flags = {
+    door = drifting and aimErr ~= nil and aimErr <= T.doorAngle and d <= T.weak,
+    mirror = drifting and math.abs(ac_ - al) <= T.mirrorAngle and best ~= nil and best <= T.mirrorLine,
+    dist = d <= T.near,
+    straight = straight, far = d > T.weak,
+  }
   if judgingL and not self.ended.chase then
     local p = self.prox
     p.sum, p.time = p.sum + d * dt, p.time + dt
+    p.pts = p.pts + T.proxPoints(d) * dt
     p.min, p.max = math.min(p.min, d), math.max(p.max, d)
     if d <= T.near then p.near = p.near + dt elseif d <= T.weak then p.weak = p.weak + dt else p.far = p.far + dt end
     if self.t >= p.nextSeries and #p.series < 600 then
       p.series[#p.series + 1] = { math.floor((self.t) * 10 + 0.5) / 10, math.floor(d * 100 + 0.5) / 100 }
       p.nextSeries = self.t + 0.25
     end
-    if al >= cfg.angleMin and ac_ >= cfg.angleMin then
+    if drifting then
       local diff = ac_ - al
       self.angle.diffSum, self.angle.time = self.angle.diffSum + diff * dt, self.angle.time + dt
       if diff >= -5 then self.angle.within = self.angle.within + dt end
     end
-    -- line: distance of the chase from the lead's path (the last 60 m of it)
-    local best = math.huge
-    for i = #self.path, math.max(1, #self.path - 120), -1 do
-      local q = self.path[i]
-      local dd = geom.dist(q.x, q.z, C.px, C.pz)
-      if dd < best then best = dd end
+    for k, on in pairs({ door = self.flags.door, mirror = self.flags.mirror, dist = self.flags.dist }) do
+      if on then self.aim[k] = self.aim[k] + dt end
     end
-    if best < math.huge then self.line.sum, self.line.time = self.line.sum + best * dt, self.line.time + dt end
+    -- line: distance of the chase from the lead's path (the last 60 m of it)
+    if best then self.line.sum, self.line.time = self.line.sum + best * dt, self.line.time + dt end
+    -- hard braking of the chase in a drift (the video: the most common mistake – the car straightens)
+    if (C.brake or 0) >= T.brakeHard and ac_ >= cfg.angleMin then
+      self.brakeT = self.brakeT + dt
+      if not self.braking and self.brakeT >= T.brakeTime then
+        self.braking, self.brakes = true, self.brakes + 1
+      end
+    elseif (C.brake or 0) < T.brakeHard then
+      self.braking, self.brakeT = false, 0
+    end
+    -- the pair broke up: the chase straightened (after its initiation) or fell back beyond `weak`
+    if straight or d > T.weak then
+      self.breakT = self.breakT + dt
+      if not self.broken and self.breakT >= T.breakTime then self.broken, self.breaks = true, self.breaks + 1 end
+    else
+      self.broken, self.breakT = false, 0
+    end
     -- passing: the chase's front ahead of the lead's front, along the lead's direction
     local fx, fz = (L.flx and (L.flx + L.frx) / 2 or L.px), (L.flz and (L.flz + L.frz) / 2 or L.pz)
     local cx, cz = (C.flx and (C.flx + C.frx) / 2 or C.px), (C.flz and (C.flz + C.frz) / 2 or C.pz)
@@ -384,37 +505,67 @@ function T:buildSummary()
     addReason(self.warnings.chase, 'megelőzte a leadet – ha szabálytalanul, a chase futása incomplete')
   end
   if self.restarts >= 3 then addReason(self.warnings.lead, string.format('%d újraindítás – a DM szabály szerint a 3. már incomplete', self.restarts)) end
+  -- 0.5.2: ① ② ③ shares of the judged time, hard braking, break-ups
+  local aim = { door = p.time > 0 and self.aim.door / p.time or nil, mirror = p.time > 0 and self.aim.mirror / p.time or nil,
+    dist = p.time > 0 and self.aim.dist / p.time or nil }
+  if self.brakes > 0 then addReason(self.warnings.chase, string.format('erős fékezés driftben: %d×', self.brakes)) end
+  if self.breaks > 0 then addReason(self.warnings.chase, string.format('a páros %d× szétesett (kiegyenesedett vagy 5 m-nél messzebb került)', self.breaks)) end
   local map = { has = self.compiled and self.compiled.decel ~= nil and #self.compiled.decel.segments > 0 or false,
     violations = self.mapCheck.result(self.t) }
-  -- suggestion (informational): lead 60 % of its solo score, chase 40 % × closeness / angle / line
+  -- suggestion (informational): lead 60 % of its solo score, chase 40 % × closeness / angle / line / ① door
   local leadInc = #self.incomplete.lead > 0
   local chaseInc = #self.incomplete.chase > 0
   local leadPts = (lr and not leadInc) and 0.6 * (lr.final or 0) or 0
-  local proxScore = p.time > 0 and (p.near + 0.5 * p.weak) / p.time or 0
-  local angleScore = angle.avgDiff and clamp(1 + angle.avgDiff / 20, 0, 1) or 0
-  local lineScore = line.avgDev and clamp(1 - line.avgDev / 4, 0, 1) or 0
-  local chasePts = (cr and not chaseInc) and 40 * (0.5 * proxScore + 0.25 * angleScore + 0.25 * lineScore) or 0
-  if init.late then chasePts = chasePts * 0.9 end
+  local scores = T.scoresOf(p.time > 0 and p.pts / p.time or 0, angle.avgDiff, line.avgDev, aim.door or 0)
+  local chasePts = (cr and not chaseInc) and T.chaseFrom(scores, init.late) or 0
   return {
     lead = self.cars.leadName, chase = self.cars.chaseName, leadIndex = self.cars.lead, chaseIndex = self.cars.chase,
+    leadCar = self.cars.leadCar, chaseCar = self.cars.chaseCar, leadSkin = self.cars.leadSkin, chaseSkin = self.cars.chaseSkin,
     leadResult = lr, chaseResult = cr,
     prox = prox, contacts = self.contacts, init = init, angle = angle, line = line, pass = self.pass,
     map = map, incomplete = self.incomplete, warnings = self.warnings, restarts = self.restarts,
+    aim = aim, brakes = self.brakes, breaks = self.breaks,
     leadPts = math.floor(leadPts * 10 + 0.5) / 10, chasePts = math.floor(chasePts * 10 + 0.5) / 10,
-    scores = { prox = proxScore, angle = angleScore, line = lineScore },
+    scores = scores,
   }
+end
+
+-- The chase suggestion's parts (0–1): proximity points (continuous, 0.5.2), angle, line, ① door.
+function T.scoresOf(proxPts, avgAngleDiff, avgLineDev, door)
+  return {
+    prox = clampN(proxPts or 0, 0, 1),
+    angle = avgAngleDiff and clampN(1 + avgAngleDiff / 20, 0, 1) or 0,
+    line = avgLineDev and clampN(1 - avgLineDev / 4, 0, 1) or 0,
+    door = clampN(door or 0, 0, 1),
+  }
+end
+-- 40 × the weighted parts (a late initiation: × 0.9)
+function T.chaseFrom(scores, late)
+  local w = T.weights
+  local pts = 40 * (w.prox * (scores.prox or 0) + w.angle * (scores.angle or 0) + w.line * (scores.line or 0) + w.door * (scores.door or 0))
+  if late then pts = pts * 0.9 end
+  return pts
 end
 
 -- Live numbers for the HUDs (nil before the start).
 function T:live()
   local l = self.last
   if not l then return nil end
+  local la, ld = angleOf(l.lead, self.cfg)
+  local ca, cd = angleOf(l.chase, self.cfg)
+  local f = self.flags or {}
   return {
-    state = self.state, prox = self.prox.now, near = self.prox.now and self.prox.now <= T.near,
-    leadAngle = angleOf(l.lead, self.cfg), chaseAngle = angleOf(l.chase, self.cfg),
+    state = self.state, prox = self.prox.now, near = self.prox.now and self.prox.now <= T.near, band = T.band(self.prox.now),
+    leadAngle = la, chaseAngle = ca, leadDir = ld, chaseDir = cd,
     leadSpeed = l.lead.spd, chaseSpeed = l.chase.spd,
     contacts = #self.contacts, pass = self.pass ~= nil,
     leadJudge = self.judges.lead.state, chaseJudge = self.judges.chase.state,
+    -- 0.5.2 (the panel): ① ② ③, the chase straightened (the pair broke up), its line and pedals
+    door = f.door == true, mirror = f.mirror == true, dist = f.dist == true, straight = f.straight == true, far = f.far == true,
+    aimErr = self.aimErr, line = self.lineNow, lineSigned = self.lineSigned,
+    gas = l.chase.gas or 0, brake = l.chase.brake or 0,
+    doorPoint = self.door, leadPos = { x = l.lead.px, y = l.lead.py, z = l.lead.pz }, chasePos = { x = l.chase.px, y = l.chase.py, z = l.chase.pz },
+    leadCar = self.cars.lead, chaseCar = self.cars.chase, leadName = self.cars.leadName, chaseName = self.cars.chaseName,
   }
 end
 

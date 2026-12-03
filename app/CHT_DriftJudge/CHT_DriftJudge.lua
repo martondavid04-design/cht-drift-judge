@@ -5,7 +5,7 @@
 -- The same code runs as an installed Lua app (apps/lua/CHT_DriftJudge) and as an online script that the
 -- server sends to every player (one bundled file from GitHub, see tools/build.py and src/platform.lua).
 
-local APP_VERSION = '0.5.1'
+local APP_VERSION = '0.5.2'
 
 local callable = require('src/fn').callable
 local config = require('src/config')
@@ -40,6 +40,8 @@ local training = require('src/training')
 local practice = require('src/practice')
 local lang = require('src/lang')
 local replay3d = require('src/replay3d')   -- 0.5.1 (F42)
+local ui_tandem = require('src/ui_tandem') -- 0.5.2
+local camera = require('src/camera')       -- 0.5.2
 local history = require('src/history')     -- 0.5.1 (F46, F47, F49)
 
 local app = {
@@ -64,6 +66,15 @@ app.callUI = CallUI
 app.training = training
 app.practice = practice
 practice.init(app)
+app.camera = camera
+camera.init(app)
+-- 0.5.2: why a car model could not be loaded for the 3D replay (to the data sheet's Debug tab, once per car)
+local modelFailSent = {}
+replay3d.onFail = function(info)
+  if not info or modelFailSent[tostring(info.car)] then return end
+  modelFailSent[tostring(info.car)] = true
+  pcall(upload.debug, 'warn', '3D visszajátszás: modell', tostring(info.err), { car = info.car, files = info.tried, online = platform.online })
+end
 app.trackKey = function() return storage.trackKey() end
 app.nowText = function() return storage.timestampHuman() end
 app.cfg = config.merge(app.settings.scoring)
@@ -569,9 +580,18 @@ end
 event.onArmed = function(info)
   local idx, what = app.cameraTarget(info)
   if idx ~= nil and callable(ac.focusCar) then
-    pcall(ac.focusCar, idx)
+    camera.focus(idx) -- 0.5.2: out of the free camera first, checked and retried (src/camera.lua)
     status(string.format('Kamera: %s (%s)', tostring(what == 'chase' and info.chaseName or info.leadName), what == 'chase' and 'chase' or 'lead'), U.col.cyan, 6)
   end
+end
+
+-- 0.5.2: the tandem measured on this PC now (for the tandem panel and the marks on the track): the tandem
+-- practice first, then the competition run ('mine' = this PC's own car is in it, else a judge / the broadcaster).
+function app.tandemNow()
+  if practice.on and practice.tracker then return practice.tracker, 'practice' end
+  local tr = event.tracker
+  if tr and tr.state ~= 'done' and tr.state ~= 'aborted' then return tr, event.trackMine and 'mine' or 'battle' end
+  return nil, nil
 end
 
 -- Replay (F13): only the installed app may control it (CSP: not for online scripts).
@@ -837,12 +857,14 @@ end
 local function hotkeys()
   controls.update()
   if controls.pressed('zones') then app.toggleTrackDraw() end
+  if controls.pressed('own') then camera.own() end
   if platform.online then
     if controls.pressed('main') then app.setOnlineMain(not onlineUI.main, 'gyorsbillentyű') end
     if controls.pressed('hud') then app.setOnlineHud(not onlineUI.hud, 'gyorsbillentyű') end
   end
 end
 
+local watchSwitch = { idx = nil, t = 0 }
 local passiveCheckAt = 0
 local function updatePassive()
   if not platform.online then
@@ -876,14 +898,29 @@ local function updateFrame(dt)
     status('Belső hiba a versenyben: ' .. tostring(errE), U.col.red, 15)
     upload.debug('error', 'verseny', errE)
   end
-  -- F42: the 3D replay runs on the real time (also while the game is paused)
+  -- F42: the 3D replay runs on the real time (also while the game is paused); 0.5.2: with the real car
+  replay3d.useModels = app.settings.ui.replayModels ~= false
   replay3d.update(dt or sim.dt)
   if paused then return end
   -- F35: tandem practice (measured on this PC only)
   local okP, errP = pcall(practice.update, sim.dt)
   if not okP then practice.stop(); status('Hiba a tandem edzésben: ' .. tostring(errP), U.col.red, 15) end
+  -- 0.5.2: the camera (watchdog for a car that is gone, confirming the program's own focus changes)
+  pcall(camera.update)
   local car = app.car()
   if not car then return end
+  -- 0.5.2: a camera flicker (a few frames on another car) does not abort the watched run: the judged car changes
+  -- when the new one stays for half a second
+  if app.watchedCar ~= nil and app.watchedCar ~= car.index and app.judge.state ~= 'idle' then
+    watchSwitch.t = (watchSwitch.idx == car.index) and (watchSwitch.t + sim.dt) or 0
+    watchSwitch.idx = car.index
+    if watchSwitch.t < 0.5 then
+      local okO, old = pcall(ac.getCar, app.watchedCar)
+      if okO and old and old.isConnected ~= false then car = old end
+    end
+  else
+    watchSwitch.idx, watchSwitch.t = nil, 0
+  end
   if app.watchedCar ~= car.index then
     telemetry.watchJumps(car.index)
     if app.watchedCar ~= nil and app.judge.state ~= 'idle' then
@@ -999,6 +1036,11 @@ local function drawTrack()
       draw3d.drawPath(practice.lastPaths.lead, rgbm(0.3, 0.85, 1.0, 1))
       draw3d.drawPath(practice.lastPaths.chase, rgbm(0.75, 0.5, 1.0, 1))
     end
+  end
+  -- 0.5.2: a running tandem's marks (LEAD / CHASE, the chase's line of sight to the lead's door, outlines)
+  if ui_.tandemMarks ~= false and visibility.masterOn(app.settings) and not ed then
+    local tr = app.tandemNow()
+    if tr and tr.state == 'running' then pcall(ui_tandem.marks, tr, draw3d) end
   end
   -- F52: another version of the layout over this one (Pálya fül → Összevetés); F42: the 3D replay
   if visibility.masterOn(app.settings) then

@@ -599,6 +599,54 @@ function draw3d.carBox(c, y, color, label)
   render.setDepthMode(render.DepthMode.Normal)
 end
 
+-- 0.5.2: a text in the world (the 3D replay's label above a real car model)
+function draw3d.label(x, y, z, text, color)
+  v1:set(x, y, z)
+  render.debugText(v1, tostring(text or ''), color or colBox, 1)
+end
+
+-- 0.5.2 (the client's tandem video): a running tandem on the track – LEAD / CHASE above the cars, the two
+-- outlines (lead white, chase green), the chase's line of sight from its seat to the lead's door (dashed blue,
+-- red when the chase straightened), and the lead's line ahead of the chase (what it has to copy).
+-- m = { lead = { corners, x, y, z, label }, chase = { … }, door = { x, z, nx, nz } | nil, broken, path = { {x,y,z} } }
+local colTLead, colTChase = rgbm(3, 3, 3.2, 1), rgbm(2.4, 3.2, 0.4, 1)
+local colTSight, colTBroken, colTPath = rgbm(0.5, 1.6, 4, 1), rgbm(4, 0.6, 0.4, 1), rgbm(0.5, 1.6, 4, 0.6)
+function draw3d.tandemMarks(m)
+  if type(m) ~= 'table' then return end
+  render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
+  -- the lead's line (the last ~40 m)
+  local path = m.path or {}
+  for i = 2, #path do
+    local a, b = path[i - 1], path[i]
+    line(a.x, (a.y or 0) + 0.06, a.z, b.x, (b.y or 0) + 0.06, b.z, colTPath)
+  end
+  render.setDepthMode(render.DepthMode.Normal)
+  for _, role in ipairs({ 'lead', 'chase' }) do
+    local c = m[role]
+    if c and c.corners then
+      draw3d.carBox(c.corners, c.y or 0, role == 'lead' and colTLead or colTChase, nil)
+    end
+    if c and c.x then
+      v1:set(c.x, (c.y or 0) + 2.1, c.z)
+      render.debugText(v1, tostring(c.label or (role == 'lead' and 'LEAD' or 'CHASE')), role == 'lead' and colTLead or colTChase, 1.4)
+    end
+  end
+  -- the chase's line of sight: from above its seat to the lead's door, dashed
+  local ch, door = m.chase, m.door
+  if ch and ch.x and door and door.x then
+    local col = m.broken and colTBroken or colTSight
+    local ax, ay, az = ch.x, (ch.y or 0) + 1.15, ch.z
+    local bx, by, bz = door.x, ((m.lead and m.lead.y) or ch.y or 0) + 0.75, door.z
+    local n = 14
+    render.setDepthMode(render.DepthMode.Off)
+    for i = 0, n - 1, 2 do
+      local t0, t1 = i / n, (i + 1) / n
+      line(geom.lerp(ax, bx, t0), geom.lerp(ay, by, t0), geom.lerp(az, bz, t0), geom.lerp(ax, bx, t1), geom.lerp(ay, by, t1), geom.lerp(az, bz, t1), col)
+    end
+    render.setDepthMode(render.DepthMode.Normal)
+  end
+end
+
 -- F52 (0.5.1): another version of the layout over this one: its zone lines and gates in one colour,
 -- the changed / removed zones brighter, with their names. marks = { [zone name] = 'removed' | 'changed' }.
 function draw3d.drawCompare(other, marks, color)

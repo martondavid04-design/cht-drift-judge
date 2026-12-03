@@ -7,8 +7,13 @@
 --   a tandem run: lead and chase together (the same clock, so the gap is real).
 -- Sources: the result's trace (10 Hz: centre, rear axle, angle, speed), the tandem paths (every 0.5 m with
 -- time and heading), the ghost / TOP 1 series (every 1 m with speed – the time is worked out from it).
+-- 0.5.2 (the client: „egy teljes autót kéne renderelnie, amivel ment a menet”): the car the run was driven with
+-- – its 3D model (the car's KN5 from content/cars, with the run's skin) moves along the line instead of the box.
+-- It loads in the background (no stutter); until then, or if it cannot load (not on this PC, protected model),
+-- the box stays. The model sits on the road (track raycast + the car's own bounding box from the recording).
 
 local geom = require('src/geom')
+local callable = require('src/fn').callable
 
 local R = {}
 R.clockFn = os.clock
@@ -16,7 +21,10 @@ R.speeds = { 0.25, 0.5, 1, 2, 4 }
 R.trail = 3.0             -- s of the trail behind each car
 R.carLength, R.carWidth = 4.4, 1.8
 
-R.tracks = nil            -- { { name, color, pts = { { t, x, y, z, hx, hz, a, v } }, len, wid } }
+R.tracks = nil            -- { { name, color, pts = { { t, x, y, z, hx, hz, a, v } }, len, wid, car?, skin?, bottom? } }
+R.useModels = true        -- 0.5.2: Beállítások → Megjelenés → Valódi autó a 3D visszajátszásban
+R.models = {}             -- [track index] = { state = 'loading' | 'ok' | 'failed', holder, ref, car, tried, err }
+R.onFail = nil            -- set by the app: function({ car, err, tried }) – the reason goes to the data sheet's Debug tab
 R.t, R.dur = 0, 0
 R.playing = false
 R.speed = 1
@@ -106,11 +114,151 @@ function R.load(tracks, title)
     end
   end
   if #list == 0 then R.clear() return false end
+  R.disposeModels()
   R.tracks, R.dur, R.t, R.playing, R.title = list, dur, 0, true, tostring(title or '')
+  if R.useModels ~= false then
+    for i, tr in ipairs(list) do
+      if type(tr.car) == 'string' and tr.car ~= '' then R.loadModel(i, tr.car, tr.skin) end
+    end
+  end
+  R.placeModels()
   return true
 end
 
-function R.clear() R.tracks, R.t, R.dur, R.playing, R.title = nil, 0, 0, false, '' end
+function R.clear()
+  R.disposeModels()
+  R.tracks, R.t, R.dur, R.playing, R.title = nil, 0, 0, false, ''
+end
+
+-- 0.5.2: the cars' models ----------------------------------------------------------------------------------------
+-- The KN5 files to try for a car, in order: <id>.kn5 (most cars), the LOD_A / first LOD of lods.ini, then the
+-- biggest other .kn5 of the folder (not a collider, driver or a lower LOD).
+function R.modelFiles(carID)
+  local okF, root = pcall(function() return ac.getFolder(ac.FolderID.ContentCars) end)
+  if not okF or type(root) ~= 'string' or root == '' then root = 'content/cars' end
+  local dir = root .. '/' .. carID
+  local out, seen = {}, {}
+  local function add(f) if f and f ~= '' and not seen[f:lower()] then seen[f:lower()] = true out[#out + 1] = dir .. '/' .. f end end
+  add(carID .. '.kn5')
+  if callable(io and io.load) then
+    local okL, ini = pcall(io.load, dir .. '/lods.ini')
+    if okL and type(ini) == 'string' then
+      local first = nil
+      for sec, body in ini:gmatch('%[(LOD_[^%]]+)%]([^%[]*)') do
+        local f = body:match('FILE%s*=%s*([^\r\n;]+)')
+        if f then
+          f = f:gsub('%s+$', '')
+          if sec:upper() == 'LOD_A' or sec:upper() == 'LOD_0' then add(f) end
+          first = first or f
+        end
+      end
+      add(first)
+    end
+  end
+  if callable(io and io.scanDir) then
+    local list = {}
+    pcall(io.scanDir, dir, '*.kn5', function(name, attr)
+      local low = tostring(name):lower()
+      if not (low:find('collider') or low:find('driver') or low:find('lod_[b-z]') or low:find('_lod[b-z]')) then
+        list[#list + 1] = { name = name, size = type(attr) == 'table' and tonumber(attr.fileSize) or (attr and tonumber(attr.fileSize)) or 0 }
+      end
+    end)
+    table.sort(list, function(a, b) return (a.size or 0) > (b.size or 0) end)
+    for _, f in ipairs(list) do add(f.name) end
+  end
+  return out, dir
+end
+
+local function carsRoot()
+  local ok, r = pcall(ac.findNodes, 'carsRoot:yes')
+  if ok and r then return r end
+  local ok2, r2 = pcall(ac.findNodes, 'trackRoot:yes')
+  return ok2 and r2 or nil
+end
+
+function R.loadModel(i, carID, skin)
+  local m = { state = 'loading', car = carID, tried = 0 }
+  R.models[i] = m
+  local root = carsRoot()
+  if not root or not callable(root.createBoundingSphereNode) then m.state, m.err = 'failed', 'nincs jelenet' return m end
+  local okH, holder = pcall(root.createBoundingSphereNode, root, 'chtReplay' .. i, 6)
+  if not okH or not holder then m.state, m.err = 'failed', 'nincs jelenet' return m end
+  m.holder = holder
+  local files, dir = R.modelFiles(carID)
+  local function try(k)
+    if R.models[i] ~= m then return end -- replaced or cleared meanwhile
+    local f = files[k]
+    if not f then
+      m.state, m.err = 'failed', m.err or 'nem található'
+      if R.onFail then pcall(R.onFail, { car = carID, err = m.err, tried = #files }) end
+      return
+    end
+    m.tried = k
+    local function done(err, ref)
+      if R.models[i] ~= m then if ref then pcall(ref.dispose, ref) end return end
+      if err or not ref then m.err = tostring(err or 'hiba') try(k + 1) return end
+      m.ref, m.state, m.file = ref, 'ok', f
+      if skin and skin ~= '' and callable(ref.applySkin) then pcall(ref.applySkin, ref, dir .. '/skins/' .. skin) end
+      R.placeModels()
+    end
+    if callable(holder.loadKN5Async) then
+      local ok, err = pcall(holder.loadKN5Async, holder, f, done)
+      if not ok then done(err, nil) end
+    elseif callable(holder.loadKN5) then
+      local ok, ref = pcall(holder.loadKN5, holder, f)
+      done((not ok or not ref) and (ok and 'hiba' or ref) or nil, ok and ref or nil)
+    else
+      m.state, m.err = 'failed', 'a CSP nem tud modellt betölteni'
+    end
+  end
+  try(1)
+  return m
+end
+
+function R.disposeModels()
+  for _, m in pairs(R.models or {}) do
+    if m.ref then pcall(m.ref.dispose, m.ref) end
+    if m.holder then pcall(m.holder.dispose, m.holder) end
+  end
+  R.models = {}
+end
+
+-- the road under a point (nil if there is no track there)
+local hitV = nil
+local function groundY(x, y, z)
+  if not physics or not callable(physics.raycastTrack) then return nil end
+  hitV = hitV or vec3()
+  local ok, d = pcall(physics.raycastTrack, vec3(x, y + 2, z), vec3(0, -1, 0), 6, hitV)
+  if ok and type(d) == 'number' and d >= 0 then return hitV.y end
+  return nil
+end
+
+-- every loaded model to where its car is now (also while paused / scrubbing)
+function R.placeModels()
+  if not R.tracks then return end
+  for i, tr in ipairs(R.tracks) do
+    local m = R.models[i]
+    if m and m.state == 'ok' and m.holder then
+      local p = R.sampleAt(tr, R.t)
+      if p then
+        local y = p.y or 0
+        local gy = groundY(p.x, y, p.z)
+        if gy and tr.bottom then y = gy - tr.bottom end
+        pcall(m.holder.setPosition, m.holder, vec3(p.x, y, p.z))
+        pcall(m.holder.setOrientation, m.holder, vec3(p.hx or 1, 0, p.hz or 0), vec3(0, 1, 0))
+      end
+    end
+  end
+end
+
+-- what the replay shows for a track: 'model' | 'loading' | 'box'
+function R.modelState(i)
+  local m = R.models[i]
+  if not m then return 'box' end
+  if m.state == 'ok' then return 'model' end
+  if m.state == 'loading' then return 'loading' end
+  return 'box'
+end
 function R.active() return R.tracks ~= nil end
 function R.play() if R.tracks then if R.t >= R.dur then R.t = 0 end R.playing = true end end
 function R.pause() R.playing = false end
@@ -119,9 +267,12 @@ function R.setSpeed(s) R.speed = math.max(0.05, math.min(8, tonumber(s) or 1)) e
 function R.seek(t) R.t = math.max(0, math.min(R.dur, tonumber(t) or 0)) end
 
 function R.update(dt)
-  if not R.tracks or not R.playing or not dt or dt <= 0 then return end
-  R.t = R.t + dt * R.speed
-  if R.t >= R.dur then R.t, R.playing = R.dur, false end
+  if not R.tracks then return end
+  if R.playing and dt and dt > 0 then
+    R.t = R.t + dt * R.speed
+    if R.t >= R.dur then R.t, R.playing = R.dur, false end
+  end
+  R.placeModels()
 end
 
 -- the position at time t (interpolated): { x, y, z, hx, hz, a, v } or nil (before the start / after the end
@@ -214,15 +365,20 @@ end
 -- 3D: every car's trail (by angle) and outline, its name, angle and speed above it.
 function R.draw3D(draw3d, angleTarget)
   if not R.tracks then return end
-  for _, tr in ipairs(R.tracks) do
+  for i, tr in ipairs(R.tracks) do
     local p = R.sampleAt(tr, R.t)
     if p then
       local trail = R.trailOf(tr, R.t)
       trail[#trail + 1] = p
       draw3d.drawPath(trail, nil, angleTarget or 72, 1)
       local z = R.zoneAt(tr, R.t)
-      draw3d.carBox(R.corners(p, tr.len, tr.wid), p.y or 0, tr.color,
-        string.format('%s  %.0f°  %.0f km/h', tostring(tr.name or ''), p.a or 0, p.v or 0) .. (z and ('  ·  ' .. R.zoneText(z)) or ''))
+      local label = string.format('%s  %.0f°  %.0f km/h', tostring(tr.name or ''), p.a or 0, p.v or 0) .. (z and ('  ·  ' .. R.zoneText(z)) or '')
+      if R.modelState(i) == 'model' then
+        -- the real car is there (0.5.2): only the label above it
+        if draw3d.label then draw3d.label(p.x, (p.y or 0) + 1.9, p.z, label, tr.color) end
+      else
+        draw3d.carBox(R.corners(p, tr.len, tr.wid), p.y or 0, tr.color, label)
+      end
     end
   end
 end

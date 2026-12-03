@@ -1,10 +1,13 @@
-CHT DRIFT JUDGE – 0.5.1 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés, Discord, bajnokság)
+CHT DRIFT JUDGE – 0.5.2 (2. fázis: verseny – kvalifikáció, Top 32 tábla, tandem, közvetítés, Discord, bajnokság)
 CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.5.2-ben (a Discord-üzenetek a gamingbot módján: az üzenet maga a kép; csak a táblázat scriptje),
-     a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
+  0. Új a 0.5.2-ben (a játékban: tandem panel a videó alapján – ① ajtó · ② tükör · ③ távolság, 2 / 5 m-es
+     sávok, minél közelebb, annál több pont, ① a chase pontjavaslatában; a pilóta is látja versenyben;
+     jelölések a pályán; tandem edzés párokban – csere az 1. futás után, ki volt a jobb; 3D visszajátszás a
+     valódi autóval; javítás: beragadó néző-kamera; a táblázat scriptjében: a Discord-üzenetek a gamingbot
+     módján – az üzenet maga a kép), a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
      pilóta-lap fejlődési grafikonnal, egymás elleni mérleg, bírói egyetértés, chat-üzenetek, „Következő
      csata” és a bírók döntése a közvetítésen, pályaterv-változatok összevetése, a futás körülményei, élő
      állás Discordon), a 0.5.0-ban (mindenki ugyanazt a pontot látja; két tizedes; az elfogadott ötletek F01–F41:
@@ -32,14 +35,67 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T114)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T121)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
 
 
-0. ÚJ A 0.5.2-BEN (2026-12-03, csak a táblázat scriptje – a játékban nincs változás)
----------------------------------------------------------------------------------
+0. ÚJ A 0.5.2-BEN (2026-12-03)
+------------------------------
+  A) A JÁTÉKBAN – a tandem videó és a válaszok alapján
+  A tandem úgy működik, mint a küldött videón („O drift em dupla não é corrida”): a lead rajzolja a
+  vonalat, a chase lemásolja, és három dolgon múlik: ① nézés – a lead ajtaja, ② tükör – ugyanaz a vonal
+  és szög, ③ távolság – a gázzal tartja.
+  • TANDEM PANEL (a videó panelje): fent a lead (fehér), lent a chase (zöld) felülnézetből, mindkettő a
+    saját driftszögével elforgatva, mellettük a szög; a kék szaggatott vonal a „vonal” – ha a chase letér
+    róla, az ikonja oldalra csúszik; a két autó közti jel a távolsággal nő. Középen nagy számmal a
+    távolság: 2 m-ig ZÖLD, 2–5 m NARANCS, 5 m fölött PIROS. Alatta ① ② ③: amelyik teljesül, kigyullad
+    (① a chase orra a lead ajtaja felé mutat ±25°, ② a szögkülönbség legfeljebb 5° és a chase legfeljebb
+    1,5 m-re a lead vonalától, ③ 2 m-en belül). Jobbra a chase gázpedálja zöld sávként, fékezéskor piros
+    sáv (a videó: „a távolságot a lábbal állítja”). Ha a chase kiegyenesedik (8° alá esik), a keret
+    piros, és nagy X jelenik meg: a páros szétesett.
+    Hol látszik: tandem edzésben (HUD és Élő fül), VERSENYBEN A PILÓTA HUD-JÁN IS (a saját csatájában –
+    „nem csak edzésben”), a bírónak a Verseny fül → Csata → „Mérés ezen a gépen” alatt, és a közvetítői
+    HUD-on alul középen (a régi közelség-sáv helyett; ha friss, a távolság a chase gépéről jön).
+    Kikapcsolható: Beállítások → HUD modulok → „Tandem panel”. T115, T117.
+  • A PONTJAVASLAT („2/5 m legyen; minél távolabb, annál kevesebb pont; minél közelebb, annál több”):
+    a közelség-pont folyamatos – 0,5 m-ig 100%, 1 m 89%, 2 m 67%, 3 m 44%, 5 m-től 0. A chase 40 pontja:
+    közelség 40%, szög 20%, vonal 20%, ① ajtó 20% (a régi 2 : 1 : 1 arány megmaradt, „az 1. változtassa
+    a pontokat”; ② és ③ csak jelzés). A lead része nem változott (a solo pont 60%-a). A 0.5.2 előtt mentett
+    futások a régi képlettel maradnak. Futás után a futáskártyán: ① ② ③ a bírált idő hány %-ában,
+    közelség-pont, és ha volt: „erős fékezés driftben: n×” (a videó szerint a leggyakoribb hiba), „a páros
+    n× szétesett”. Csak jelzések, nem nullás kör. T117.
+  • JELÖLÉSEK A PÁLYÁN (futás közben): LEAD / CHASE felirat az autók fölött, a két autó körvonala, a
+    chase „nézővonala” a lead ajtajáig (kék szaggatott, piros, ha szétesett), és a lead nyomvonala a chase
+    előtt. Beállítások → Megjelenés → „Tandem jelölések a pályán”. T118.
+  • TANDEM EDZÉS PÁROKBAN („2 kör alapján kéne megmutatni, ki volt a jobb”): Élő fül → Tandem edzés →
+    „<név> vezet először” vagy „én vezetek először”. Az 1. futás után a program magától cserél (a lead lesz
+    a chase), a 2. után kiírja, ki volt a jobb: lead-pont + chase-pont pilótánként („1. pár: X volt a jobb
+    (52,40 – 47,10)”). Utána a következő pár az eredeti sorrenddel; „Ki kezd: csere” megfordítja. Ha a
+    szerver engedi az üzeneteket, a másik pilóta gépén magától elindul ugyanez (fordított szerepekkel), és
+    a két gép kicseréli a saját részét (a lead-pontot a lead gépe, a chase-pontot a chase gépe adja – ott a
+    saját autó pontos), így mindkettő ugyanazt az eredményt mutatja (✓ = a pilóta gépéről jött).
+    A leállítás a másik gépen is leállítja. T116.
+  • 3D VISSZAJÁTSZÁS A VALÓDI AUTÓVAL („egy teljes autót kéne renderelnie”): Eredmény fül → 3D
+    visszajátszás → az az autó megy a mért vonalon, amivel a futás ment – a modellje (a content/cars
+    mappából) és a festése; az úton áll, a futás irányába néz, fölötte a név, szög, sebesség. A „Legutóbbi
+    tandem futás” mindkét autót a saját modelljével mutatja. A modell a háttérben töltődik; addig, vagy ha
+    nem tölthető be (nincs meg a gépen, védett modell), a doboz marad (a csúszka mellett látszik:
+    „autó” / „töltődik…” / „doboz”). Beállítások → Megjelenés → „Valódi autó a 3D visszajátszásban”. T119.
+  • JAVÍTÁS: BERAGADÓ NÉZŐ-KAMERA („a spectate néha bugos, a kamera megakad, és nem lehet
+    visszacsatlakozni a nézetre”):
+      – Ctrl+Shift+V vagy „Vissza a saját autómhoz” gomb (Élő fül néző módban, Versenyzők fül, Verseny fül
+        → Csata: „Saját autó”) – mindig vissza a saját autódra;
+      – szabad kamerából (F7) / pálya-kamerából a program előbb autókamerára vált (ott a váltás nem
+        látszott), és ellenőrzi, hogy átment-e – ha nem, még kétszer próbálja, aztán szól;
+      – kamera-őr: ha a követett autó lemegy a szerverről, 1 mp múlva vissza a saját autódra; ha
+        újracsatlakozott (más helyen), őt követi tovább (Beállítások → „Kamera-őr”);
+      – ha a kamera pár képkockára másik autóra ugrik, a nézett futás nem szakad meg (csak fél mp után vált).
+    A kézi kameraváltást a program nem akadályozza. T120.
+  Az új részek angolul is (T121).
+
+  B) A TÁBLÁZAT SCRIPTJÉBEN (Discord) – ehhez a játékot nem kell frissíteni
   A DISCORD-ÜZENETEK ÚJ KINÉZETE, a gamingbot szabályai szerint:
   • Az üzenet maga a kép (Discord „components v2”): nincs embed-keret, nincs szöveg a kép körül. Csak az élő
     verseny-üzenetben van egy rövid sor a kép alatt (ki megy most, ki készül, hányadik futás, ki vezet) – ha
@@ -1613,6 +1669,54 @@ T114 – Facebook-kép gomb (0.5.2)
   Elvárt: a böngészőben megnyílik a négyzetes kép (a Google Drive-ról); ha a LOGO_URL be van állítva
   (PNG kép címe), a logó a bal felső sarokban.
 
+T115 – Tandem panel edzésben (0.5.2; 2 gép)
+  Lépések: Élő fül → Tandem edzés → „<másik> vezet először”. Fussatok egy tandemet: először szorosan
+  (1–2 m), aztán engedj el 3–4 m-re, aztán 6 m fölé; egyszer próbáld, hogy a chase orra a lead ajtaja felé
+  nézzen; a végén egy rövid erős fékezés driftben (a chase).
+  Elvárt: a HUD tetején a panel: a két autó a szögével, a nagy szám 2 m-ig zöld, 5 m-ig narancs, fölötte
+  piros; ③ 2 m-en belül, ② ha ugyanaz a szög és vonal, ① amikor az orr az ajtó felé néz; a jobb oldali
+  sáv a gáz (fékezéskor piros). Ha a chase kiegyenesedik: piros keret és X. Írjátok fel, ha a szám vagy a
+  szög nagyon eltér attól, amit láttok, vagy ha a ① szerintetek máskor gyullad ki, mint kéne.
+
+T116 – Tandem edzés párokban: csere, ki volt a jobb (0.5.2; 2 gép, mindkettőn a 0.5.2)
+  Lépések: az egyik gépen indítsátok (a másikon NE nyomjatok semmit); 2 futás; aztán „Leállítás”.
+  Elvárt: a másik gépen magától elindul („<név> tandem edzést indított veled…”); az 1. futás után
+  mindkét gépen „csere, most … vezet”, a lead és a chase felcserélődik; a 2. futás után mindkét gépen
+  ugyanaz: „1. pár: X volt a jobb (a – b)”, a futásoknál ✓ (a pilóta gépéről jött rész); a következő pár
+  az eredeti sorrenddel; a leállítás a másik gépen is leállítja.
+
+T117 – Tandem panel versenyben és a pontjavaslat (0.5.2; versenyigazgató + 2 pilóta, ideális + közvetítő)
+  Lépések: egy csata két futása. A pilóták figyeljék a saját HUD-jukat, a versenyigazgató a Csata nézetet,
+  a közvetítő a közvetítői HUD-ot.
+  Elvárt: a pilóták HUD-ján „Csata · te: LEAD / CHASE” és a panel; a Csata nézetben a panel a „Mérés
+  ezen a gépen” alatt; a közvetítésen alul középen a panel (a régi közelség-sáv helyett). Futás után a
+  futáskártyán: „① ajtó … · ② tükör … · ③ 2 m-en belül …”, közelség-pont; a sávok 2 m / 5 m. A chase
+  javaslata: a közelebb maradó chase több pontot kap.
+
+T118 – Jelölések a pályán (0.5.2; 2 gép)
+  Lépések: tandem futás közben nézzétek a pályát (a chase saját nézetéből és szabad kamerából is).
+  Elvárt: LEAD / CHASE az autók fölött, a két körvonal, a kék szaggatott vonal a chase-től a lead ajtajáig
+  (szétesésnél piros), a lead nyomvonala. Beállítások → „Tandem jelölések a pályán” kikapcsolja.
+
+T119 – 3D visszajátszás valódi autóval (0.5.2; 1 gép, és egy tandem futás után 2 gép)
+  Lépések: egy futás után Eredmény fül → 3D visszajátszás → „Ez a futás”, szabad kamera (F7); egy tandem
+  után „Legutóbbi tandem futás”; ha lehet, egy olyan autóval is, ami nincs meg a gépen.
+  Elvárt: a valódi autó (a festésével) megy a vonalon, az úton áll, előre néz; a csúszka mellett
+  „<autó>: autó”. Ha a modell nincs meg: „doboz” és a körvonal. Írjátok fel, ha az autó a levegőben
+  lóg / besüllyed, vagy fordítva áll (képernyőkép) – ez beállítás kérdése, javítom.
+
+T120 – Néző-kamera (0.5.2; 2–3 gép)
+  Lépések: bíróként kövessetek egy pilótát (Követés); nyomjátok meg a Ctrl+Shift+V-t; aztán szabad
+  kamerában (F7) nyomjatok Követés-t; majd a követett pilóta lépjen ki és be a szerverre.
+  Elvárt: Ctrl+Shift+V (és a „Vissza a saját autómhoz” gomb) vissza a saját autóra; F7-ből is átvált a
+  pilótára; a kilépésnél 1 mp múlva vissza a saját autóra, újracsatlakozás után a „Követés” megy. Ha a
+  kamera mégis beragad, írjátok fel pontosan, mi előzte meg (melyik kamera volt, mit nyomtatok).
+
+T121 – Az új részek angolul (0.5.2)
+  Lépések: „EN”, és nézzétek meg: a tandem panel, a Tandem edzés blokk (párok), a futáskártya ① ② ③
+  sora, a 3D visszajátszás, a kamera gombjai.
+  Elvárt: minden felirat angolul (a nevek maradnak); a szám „0.8 m” (magyarul „0,8 m”).
+
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 
 T15 – Harmadik egykerekes = nullás kör (1 futás)
@@ -1765,7 +1869,14 @@ a küszöböket, a pontozási arányt és a zónák távolságait.
   Zóna a festésből – kép forrása ..... Automatikus (felülnézeti kép; ha üres / nincs rajta a festés: képernyő)
   Futás maximális hossza ............. 240 mp
   Pályarajz .......................... be; ki-be: fő ablak felső sora vagy Ctrl+Shift+Z
-  Gyorsbillentyűk (online) ........... fő ablak Ctrl+Shift+D, HUD Ctrl+Shift+H
+  Gyorsbillentyűk (online) ........... fő ablak Ctrl+Shift+D, HUD Ctrl+Shift+H; kamera vissza a saját autóra Ctrl+Shift+V
+  Tandem sávok ....................... 2 m-ig zöld, 2–5 m narancs, 5 m fölött piros (0.5.2)
+  Tandem közelség-pont ............... 0,5 m-ig 100%, 5 m-től 0, közte egyenletesen
+  Chase pontjavaslat ................. 40 × (közelség 40% + szög 20% + vonal 20% + ① ajtó 20%), késői indítás ×0,9
+  ① ajtó / ② tükör ................... ① ±25°; ② szög ±5° és a vonaltól 1,5 m-en belül
+  Erős fékezés (jelzés) .............. a chase fékje 50% fölött 0,3 mp-ig driftben
+  Szétesés (jelzés) .................. a chase 8° alatt vagy 5 m-nél messzebb fél mp-ig
+  Tandem panel, jelölések, valódi autó a visszajátszásban, kamera-őr ... be
   Bírói levonás ...................... 0 pont (a bíró írja be esetenként)
   Futások küldése a szerverre ........ be (csak AssettoServeren működik)
   Stílus drift nélkül ................ 0 pont (5 m-nél kevesebb drift)
@@ -1774,7 +1885,7 @@ a küszöböket, a pontozási arányt és a zónák távolságait.
 7. TESZTJEGYZŐKÖNYV (minta – másold ki egy jegyzetbe vagy táblázatba)
 ---------------------------------------------------------------------
 Tesztelő neve: ............   Dátum: ............   Pálya: ............   Autó: ............
-Kormány / pedál: ............   App verzió (fejléc): v0.5.1   CSP verzió: ............
+Kormány / pedál: ............   App verzió (fejléc): v0.5.2   CSP verzió: ............
 
 Teszt | Futás ideje (Eredmény fül) | Mit csináltam | Mit várt a bíró | Mit mutatott a program | Megjegyzés
 ------+----------------------------+---------------+-----------------+------------------------+-----------

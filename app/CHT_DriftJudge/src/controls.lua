@@ -23,6 +23,9 @@ C.defs = {
     desc = 'Az online (szerverről kapott) változat fő ablaka: Élő, Eredmény, Futások, Pálya, Beállítások.' },
   { id = 'hud', label = 'HUD ki-be', defaultText = 'Ctrl+Shift+H', letter = 'H', onlineOnly = true,
     desc = 'Az online változat HUD-ja (szögmérő, sebesség, zóna, pont…).' },
+  -- 0.5.2
+  { id = 'own', label = 'Kamera vissza a saját autómra', defaultText = 'Ctrl+Shift+V', letter = 'V',
+    desc = 'Ha a kamera egy másik autón ragadt (néző mód, bíró), egy gombnyomással vissza a saját autódra.' },
 }
 
 local buttons = {}

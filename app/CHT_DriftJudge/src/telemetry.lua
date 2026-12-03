@@ -322,6 +322,7 @@ function telemetry.header(car, extra)
     driver = ac.getDriverName(car.index) or '',
     car = ac.getCarName(car.index) or '',
     carID = ac.getCarID(car.index) or '',
+    skin = (function() local ok, sk = pcall(ac.getCarSkinID, car.index) return ok and type(sk) == 'string' and sk or nil end)(), -- 0.5.2: the replay's model
     track = ac.getTrackFullID('/'),
     trackName = ac.getTrackName and ac.getTrackName() or '',
     steerLock = car.steerLock,

@@ -5,9 +5,16 @@ local lang = require('src/lang')
 local help = {}
 
 help.topics = {
+  -- 0.5.2
+  { title = 'Tandem panel: ① ajtó, ② tükör, ③ távolság', tab = 'live',
+    text = 'Tandemben (edzés, a saját csatád, bíróként, közvetítőként) a panel: fent a lead (fehér), lent a chase (zöld), mindkettő a saját szögével elforgatva; a nagy szám a távolság – 2 m-ig zöld, 5 m-ig narancs, fölötte piros. A chase három dolga: ① az orra a lead ajtaja felé mutat, ② ugyanaz a szög és a vonal, ③ 2 m-en belül van – amelyik teljesül, kigyullad. Jobbra a chase gázpedálja (fékezéskor piros sáv): a távolságot a gázzal tartja. Ha a chase kiegyenesedik, a keret piros és X jelenik meg (a páros szétesett). A pontjavaslatban a közelség folyamatos (minél közelebb, annál több), és ① is számít.',
+    keywords = 'tandem panel ajtó tükör távolság közelség chase lead gáz fék szétesés' },
+  { title = 'Kamera beragadt? Vissza a saját autódhoz', tab = 'drivers',
+    text = 'Ha a kamera egy másik autón ragadt (néző mód, bíró), Ctrl+Shift+V vagy a „Vissza a saját autómhoz” gomb (Élő fül, Versenyzők fül, Verseny fül → Csata: „Saját autó”). Ha a követett autó lemegy a szerverről, a program magától visszaállítja (ha újra fent van, őt követi tovább) – Beállítások → Kamera-őr. Ha a kamera nem vált, a program még kétszer próbálja, aztán szól.',
+    keywords = 'kamera spectate néző beragad vissza saját autó követés' },
   -- 0.5.1
   { title = '3D visszajátszás: a futás a pályán', tab = 'result',
-    text = 'Eredmény fül → „3D visszajátszás”: az autó körvonala végigmegy a mért vonalon (a nyom a szög szerint színezve, fölötte a szög és a sebesség). Lejátszás / szünet, ¼× – 4× sebesség, csúszka. „+ saját legjobb” / „+ TOP 1”: két autó egyszerre, mindkettő a saját rajtjától. „Legutóbbi tandem futás”: a lead és a chase egy időben. Online is működik (az AC visszajátszása csak a telepített appban vezérelhető).',
+    text = 'Eredmény fül → „3D visszajátszás”: az az autó megy végig a mért vonalon, amivel a futás ment (a modellje és a festése – ha nem tölthető be, a körvonala); a nyom a szög szerint színezve, fölötte a szög és a sebesség. Lejátszás / szünet, ¼× – 4× sebesség, csúszka. „+ saját legjobb” / „+ TOP 1”: két autó egyszerre, mindkettő a saját rajtjától. „Legutóbbi tandem futás”: a lead és a chase egy időben. Online is működik (az AC visszajátszása csak a telepített appban vezérelhető).',
     keywords = 'visszajátszás replay 3d lejátszás szellemautó tandem összevetés' },
   { title = 'Pilóta-lap: fejlődés, legjobbak, dobogók, csaták', tab = 'drivers',
     text = 'Versenyzők fül → egy pilóta kinyitva (▸): a közös adattáblázatból az összes futása és nullása, a fejlődése ezen a pályán (a napi legjobb grafikonon, és mennyit javult), a legjobbja pályánként, a dobogói, a csatái és az egymás elleni mérlege. Weboldal nincs: minden a játékban van.',
@@ -40,7 +47,7 @@ help.topics = {
     text = 'A futás végén „ÚJ EGYÉNI CSÚCS!”, ha jobb az eddigi legjobbadnál ezen a pályaterven. A legjobb futásod szellemvonalként a pályán (Beállítások → Szellemvonal). Eredmény fül → „Edzés: zónák az utolsó 10 futásban” (hol veszted a legtöbbet) és „Összevetés grafikonon” (a szög és a sebesség a pálya mentén, a saját legjobbaddal vagy a pálya TOP 1 futásával).',
     keywords = 'edzés egyéni csúcs szellem ghost statisztika összevetés grafikon top1' },
   { title = 'Tandem edzés verseny nélkül', tab = 'live',
-    text = 'Élő fül → „Tandem edzés”: válaszd ki a másik autót, és hogy ki vezet. Minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktusokat (csak ezen a gépen, nem megy sehova).',
+    text = 'Élő fül → „Tandem edzés”: válaszd ki a másik autót, és hogy ki vezet először. Mint egy csata: két futás, az 1. után a program magától cserél (a lead lesz a chase), a 2. után kiírja, ki volt a jobb (lead-pont + chase-pont). Ha a szerver engedi az üzeneteket, a másik pilóta gépén is elindul, és mindkét gép ugyanazt az eredményt mutatja. Közben a tandem panel, futás után a közelség, ① ② ③, a szög, a vonal és a kontaktusok. Az eredmény nem megy sehova.',
     keywords = 'tandem edzés gyakorlás lead chase közelség' },
   { title = 'Nyelv / Language: angol felület', tab = 'settings', query = 'nyelv',
     text = 'A fő ablak felső sorában az „EN” / „HU” gomb vált (vagy Beállítások → Megjelenítés → Nyelv / Language). A feliratok a kirajzoláskor fordulnak: a futások, a táblázat, a Discord és a többi gép magyar marad.',

@@ -148,7 +148,29 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   átállítás); minimális tempó gyorsgombok (55 / 60 km/h); javítás: „Élesítés visszavonása” utáni
   hiba a Csata nézetben; TOP 5 a Versenyzők fülön (lásd fent).
 
-## 0.5.2 – Discord-üzenetek a gamingbot módján (csak a táblázat scriptje)
+## 0.5.2 (a játék) – tandem a megrendelő videója alapján; tandem edzés párokban; valódi autó a visszajátszásban; kamera
+
+- Tandem (`src/tandem.lua`): sávok 2 / 5 m (`T.near`, `T.weak`), folyamatos közelség-pont (`T.proxPoints`:
+  0,5 m-ig 1, 5 m-től 0), élőben és futásonként ① ajtó (`T.doorAim`: a chase orra a lead ajtaja – az oldala
+  közepe – felé, ±`T.doorAngle`), ② tükör (szög ±5°, vonal ≤1,5 m, `lineDev` előjelesen), ③ ≤2 m; erős
+  fékezés (`brakes`), szétesés (`breaks`); a chase javaslat `T.chaseFrom` (közelség 0,4 · szög 0,2 · vonal
+  0,2 · ① 0,2). Az összegzésben `aim`, `brakes`, `breaks`, `scores.door`, az autók modellje / festése / alja.
+- `cht.driftjudge.tmes.v2` (+ `pscore`, `door`, `mirror`, `dist`, `brakes`, `breaks`); a v1-et is fogadja
+  (régebbi program: a közelség-pont az átlagos távolságból); `E.chasePoints` a 0.5.2 előtti futásnál a régi
+  képlettel.
+- `src/ui_tandem.lua`: a panel (`TP.draw`, `TP.data`) – HUD modul `tandem` (`Live.drawTandem`: edzés, saját
+  csata, bíró / közvetítő mérése), Élő fül, Csata nézet, közvetítői HUD (a régi közelség-sáv helyett);
+  `TP.marks` + `draw3d.tandemMarks` (LEAD / CHASE, nézővonal az ajtóig, körvonal, a lead nyoma), `ui.tandemMarks`.
+- `src/practice.lua`: párok (1. futás → csere → 2. futás → `P.pairs`, `P.totals`), `cht.driftjudge.prac.v1`
+  (start / stop / result: a saját rész a másik gépnek), `P.swapFirst`.
+- `src/replay3d.lua`: a futás autójának KN5-je (`R.modelFiles`: `<id>.kn5`, lods.ini LOD_A, a mappa többi),
+  `carsRoot` bounding sphere node, `loadKN5Async`, `applySkin`, `R.placeModels` (út + AABB alja);
+  tartalék a doboz; `ui.replayModels`. A futás fejlécében `skin`.
+- `src/camera.lua`: `Cam.focus` (szabad kamerából előbb autókamera, ellenőrzés, 3 próba), `Cam.own`,
+  kamera-őr (`ui.cameraWatchdog`), Ctrl+Shift+V (`controls` `own`); a nézett autó fél mp villanásra nem vált.
+- Tesztek: `tests/smoke_052.py` (90), a `smoke_040` / `smoke_041` elvárásai a 2 / 5 m-hez és a v2-höz igazítva.
+
+## 0.5.2 (a táblázat scriptje) – Discord-üzenetek a gamingbot módján
 
 - Az üzenet maga a kép: Discord components v2 (`flags` 32768, webhookon `?with_components=true`), egy képgaléria
   képenként, embed és szöveg nélkül; az élő verseny-üzenetben egy rövid sor a kép alatt (`dcLive_`). Kép nélkül
@@ -235,6 +257,6 @@ Pálya fülén a „Másolás” gombbal vihető ki.
 
 - `app/CHT_DriftJudge/` – a forrás (ugyanez fut telepítve és online)
 - `python3 tools/build.py` – elkészíti az `online/cht_drift_judge.lua` és a `dist/…zip` fájlt
-- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_051b.py` – offline tesztek CSP-csonkkal;
+- `python3 tests/scenarios.py` és `python3 tests/smoke_038.py` … `smoke_052.py` – offline tesztek CSP-csonkkal;
   `node tests/gs_top.js`, `node tests/gs_discord.js`, `node tests/gs_050.js`, `node tests/gs_051.js` – az adattáblázat-script TOP listája, Discord-része, a 0.5.0 és a 0.5.1 részei
   (`pip install lupa`)

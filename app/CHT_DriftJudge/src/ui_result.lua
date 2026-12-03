@@ -608,7 +608,11 @@ function R.replayThis(res, meta, with, app)
   local len, wid = carSize(meta)
   local h = meta and meta.header or {}
   local name = (h.driver and h.driver ~= '') and h.driver or 'ez a futás'
-  local tracks = { { name = name, color = colThis, pts = replay3d.fromTrace(res.trace), len = len, wid = wid } }
+  -- 0.5.2: the car's model (its KN5 and skin) and how deep its origin is above the road (the AABB bottom)
+  local ac_, as_ = h.aabbCenter, h.aabbSize
+  local bottom = (ac_ and as_ and tonumber(ac_[2]) and tonumber(as_[2])) and (tonumber(ac_[2]) - tonumber(as_[2]) / 2) or nil
+  local tracks = { { name = name, color = colThis, pts = replay3d.fromTrace(res.trace), len = len, wid = wid,
+    car = (h.carID and h.carID ~= '') and h.carID or nil, skin = h.skin, bottom = bottom } }
   -- the zone points beside the car (the layout the run was scored with)
   local lay = app and (app.resultLayout or app.layout)
   tracks[1].zones = replay3d.zoneSpans(tracks[1].pts, lay and lay.zones, res.zones)
@@ -635,14 +639,14 @@ function R.replayTandem(app)
   if not lp or not lp.lead or #lp.lead < 2 or not lp.chase then return false, 'még nincs mért tandem futás ezen a gépen' end
   local t0 = math.min(lp.lead[1] and lp.lead[1].t or 0, lp.chase[1] and lp.chase[1].t or 0)
   local ok = replay3d.load({
-    { name = 'LEAD ' .. tostring(lp.leadName or ''), color = colLead, pts = replay3d.fromPath(lp.lead, t0) },
-    { name = 'CHASE ' .. tostring(lp.chaseName or ''), color = colChase, pts = replay3d.fromPath(lp.chase, t0) },
+    { name = 'LEAD ' .. tostring(lp.leadName or ''), color = colLead, pts = replay3d.fromPath(lp.lead, t0), car = lp.leadCar, skin = lp.leadSkin, bottom = lp.leadBottom },
+    { name = 'CHASE ' .. tostring(lp.chaseName or ''), color = colChase, pts = replay3d.fromPath(lp.chase, t0), car = lp.chaseCar, skin = lp.chaseSkin, bottom = lp.chaseBottom },
   }, 'tandem: ' .. tostring(lp.leadName or 'lead') .. ' – ' .. tostring(lp.chaseName or 'chase'))
   return ok, (not ok) and 'nincs mit lejátszani' or nil
 end
 
 local function replaySection(res, meta, app)
-  U.wrapped('A futás a pályán, 3D-ben: az autó körvonala megy a mért vonalon (a nyom a szög szerint színezve, piros → zöld; az eleje sárga), fölötte a szög és a sebesség. Online is működik – az AC visszajátszását csak a telepített app tudja vezérelni. Tipp: szabad kamera (F7) vagy a követett autó kamerája.', 12, U.col.dim)
+  U.wrapped('A futás a pályán, 3D-ben: az az autó megy a mért vonalon, amivel a futás ment (a modellje és a festése – ha nem tölthető be, a körvonala), a nyom a szög szerint színezve (piros → zöld), fölötte a szög és a sebesség. Online is működik – az AC visszajátszását csak a telepített app tudja vezérelni. Tipp: szabad kamera (F7) vagy a követett autó kamerája.', 12, U.col.dim)
   local function go(ok, err)
     if not ok and app and app.status then app.status('A visszajátszás nem indult: ' .. tostring(err or 'nincs mit lejátszani'), U.col.orange) end
   end
@@ -667,6 +671,15 @@ local function replaySection(res, meta, app)
   local t, changed = ui.slider('##rpT', replay3d.t, 0, math.max(0.1, replay3d.dur), replay3d.timeText(replay3d.t) .. ' / ' .. replay3d.timeText(replay3d.dur))
   if changed then replay3d.pause(); replay3d.seek(t) end
   U.text(replay3d.title, 12, U.col.text)
+  -- 0.5.2: which cars are shown as models
+  local parts = {}
+  for i, tr in ipairs(replay3d.tracks or {}) do
+    local st = replay3d.modelState(i)
+    if tr.car then
+      parts[#parts + 1] = string.format('%s: %s', tostring(tr.car), st == 'model' and 'autó' or (st == 'loading' and 'töltődik…' or 'doboz (a modell nem tölthető be)'))
+    end
+  end
+  if #parts > 0 then ui.sameLine(0, 12) U.text(table.concat(parts, ' · '), 11, U.col.dim) end
   local z = replay3d.zoneAt(replay3d.tracks and replay3d.tracks[1], replay3d.t)
   if z then
     ui.sameLine(0, 12)

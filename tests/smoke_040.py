@@ -252,7 +252,8 @@ def tandem_runs():
     s = tr.summary
     check(tr.state == 'done' and s is not None, 'a futás magától lezárul (mindkét autó áthaladt a FINISH-en)')
     p = s.prox
-    check(p.avg is not None and 0.5 < p.avg < 3 and p.near > 0.95, 'közelség: átlag %.2f m, 3 m-en belül %.0f%%' % (p.avg or -1, (p.near or 0) * 100))
+    # (0.5.2: the bands are 2 / 5 m – the client)
+    check(p.avg is not None and 0.5 < p.avg < 3 and p.near > 0.5 and p.near + p.weak > 0.95, 'közelség: átlag %.2f m, 2 m-en belül %.0f%%, 5 m-en belül %.0f%%' % (p.avg or -1, (p.near or 0) * 100, ((p.near or 0) + (p.weak or 0)) * 100))
     check(len(lua_list(s.contacts)) == 0 and s['pass'] is None, 'nincs kontaktus, nincs előzés')
     lr = s.leadResult
     check(lr is not None and abs(s.leadPts - 0.6 * lr.final) < 0.11, 'lead javaslat = a solo pont 60%%-a (%.1f / %.1f)' % (s.leadPts, lr.final))
@@ -262,7 +263,7 @@ def tandem_runs():
     # far chase: weak / far share
     tr = run(gap=10.0)
     p = tr.summary.prox
-    check(p.avg > 4 and p.far > 0.5 and tr.summary.chasePts < s.chasePts, 'messze lévő chase: 4 m fölött, kevesebb javasolt pont (%.1f)' % tr.summary.chasePts)
+    check(p.avg > 5 and p.far > 0.5 and tr.summary.chasePts < s.chasePts, 'messze lévő chase: 5 m fölött, kevesebb javasolt pont (%.1f)' % tr.summary.chasePts)
     # contact: the chase runs into a lead that keeps its drift and speed → chase's fault
     tr = run(contact=(60, 64))
     cs = lua_list(tr.summary.contacts)

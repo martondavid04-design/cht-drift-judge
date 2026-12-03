@@ -24,7 +24,7 @@ schema.uiDefaults = {
   fillAlpha = 0.25, pointSize = 0.6, showPaintTool = false,
   broadcastHud = false, broadcastQuali = true, decelAlways = false, eventAutoNext = true, broadcastScreen = 'director',
   broadcastTopMode = 'auto', autoCamera = true, battleLines = true, eventAutoCall = true, ghostLine = true,
-  language = 'hu',
+  language = 'hu', tandemMarks = true, replayModels = true, cameraWatchdog = true,
 }
 
 schema.groups = {
@@ -344,6 +344,15 @@ schema.items = {
   { key = 'battleLines', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Tandem nyomvonalak a pályán (bírók)', desc = 'A legutóbbi tandem futás után a lead (kék) és a chase (lila) nyomvonala a pályán, a következő futás indulásáig – látszik, követte-e a chase a lead vonalát.',
     effect = 'a pályán látható rajz', keywords = 'nyomvonal vonal tandem lead chase' },
+  { key = 'tandemMarks', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Tandem jelölések a pályán (élőben)', desc = 'Tandem futás közben (edzés, a saját csatád, bíróként vagy közvetítőként): LEAD / CHASE felirat az autók fölött, a két autó körvonala, a chase „nézővonala” a lead ajtajáig (kék szaggatott, piros, ha a chase kiegyenesedett), és a lead nyomvonala a chase előtt.',
+    effect = 'a pályán látható rajz', keywords = 'tandem lead chase ajtó nézés vonal jelölés' },
+  { key = 'replayModels', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Valódi autó a 3D visszajátszásban', desc = 'A 3D visszajátszás a futás autójának modelljét (és festését) mutatja a doboz helyett. Ha a modell nem tölthető be (nincs meg a gépen, vagy védett), marad a doboz.',
+    effect = 'a 3D visszajátszás', keywords = 'visszajátszás replay autó modell kn5' },
+  { key = 'cameraWatchdog', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
+    label = 'Kamera-őr (néző mód)', desc = 'Ha a kamera egy lement vagy újracsatlakozott autón ragad, a program visszaállítja: a követett pilóta új helyére, vagy ha nincs fent, a saját autódra. A kézi kameraváltást nem akadályozza.',
+    effect = 'a kamera', keywords = 'kamera spectate néző beragad vissza' },
   { key = 'broadcastQuali', store = 'ui', group = 'display', kind = 'bool', impact = 'display',
     label = 'Kvali-táblázat a közvetítői HUD-on', desc = 'Kvalifikáció alatt a jobb oldalon a rangsor (az első 16). Tandem csata alatt nem látszik.',
     effect = 'a közvetítői HUD', keywords = 'stream rangsor tabella' },

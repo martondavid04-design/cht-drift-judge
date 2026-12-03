@@ -1,7 +1,8 @@
 -- CHT Drift Judge – broadcaster HUD (B03, B04, 0.4.0): a full-screen overlay for the stream (Streamlabs,
 -- designed for 1920×1080, scaled to the screen).
 --   tandem battle: pairing bar (round, seeds, who leads), the two cars side by side (angle, speed, RPM,
---                  gear, pedals, drive indicator), proximity meter, contact flag, the winner when decided;
+--                  gear, pedals, drive indicator), the tandem panel (0.5.2, src/ui_tandem.lua – before: a
+--                  proximity meter), contact flag, the winner when decided;
 --   qualifying / solo: the followed car's data, its last result, the qualifying table;
 --   0.4.1: the whole bracket (Top 32 … final, the winners in green, the current battle marked) and the
 --   qualifying standings in big – the race director chooses (Verseny tab → Közvetítői kép), or the
@@ -16,6 +17,8 @@ local bracket = require('src/bracket')
 local telemetry = require('src/telemetry')
 local Top = require('src/top')
 local History = require('src/history')
+local TP = require('src/ui_tandem')
+local tandem = require('src/tandem')
 
 local B = {}
 
@@ -121,27 +124,6 @@ local function carPanel(app, o, k, x, y, idx, role)
   local engaged = (c.gear or 0) ~= 0 and pressed < 0.5 and (c.gas or 0) > 0.05
   text(o, k, 'HAJTÁS', 12, x + 16, yy, U.col.dim, true)
   text(o, k, engaged and 'VAN' or 'NINCS', 15, x + 100, yy - 2, engaged and U.col.green or U.col.orange, true)
-end
-
--- Proximity meter (0–8 m: green up to 3 m, yellow 3–4 m, orange above – A14 / A17).
-local function proximity(o, k, d, contacts, pass, source)
-  local x, y, w, h = 660, 960, 600, 92
-  rect(o, k, x, y, w, h)
-  textC(o, k, 'KÖZELSÉG', 13, x + w / 2, y + 8, U.col.dim, true)
-  -- F19: measured on the chase's own PC (exact) – else on this PC
-  if source == 'chase' then textR(o, k, 'a chase gépéről', 11, x + w - 12, y + 8, U.col.dim) end
-  local col = d == nil and U.col.dim or (d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange))
-  textC(o, k, d and string.format('%.1f m', d) or '–', 30, x + w / 2, y + 24, col, true)
-  local bx, by, bw, bh = x + 20, y + 66, w - 40, 10
-  rect(o, k, bx, by, bw * 3 / 8, bh, rgbm(0.35, 0.88, 0.55, 0.35), 3)
-  rect(o, k, bx + bw * 3 / 8, by, bw / 8, bh, rgbm(1, 0.86, 0.3, 0.35), 3)
-  rect(o, k, bx + bw * 4 / 8, by, bw / 2, bh, rgbm(1, 0.62, 0.22, 0.25), 3)
-  if d then
-    local px = bx + bw * geom.clamp(d / 8, 0, 1)
-    ui.drawLine(o + vec2(px * k, (by - 4) * k), o + vec2(px * k, (by + bh + 4) * k), rgbm(1, 1, 1, 1), 3 * k)
-  end
-  if contacts and contacts > 0 then textR(o, k, 'KONTAKTUS', 18, x + w - 16, y + 30, U.col.red, true) end
-  if pass then text(o, k, 'ELŐZÉS', 18, x + 16, y + 30, U.col.orange, true) end
 end
 
 -- Current battle as this PC knows it: { b (battle or nil), names, cars, leadSide, phase, run, pair, winner }
@@ -662,11 +644,17 @@ function B.draw(app, o, sw, sh)
     carPanel(app, o, k, 30, 160, st.carA, st.leadSide == 'a' and 'LEAD' or (st.leadSide == 'b' and 'CHASE' or nil))
     carPanel(app, o, k, 1920 - 360, 160, st.carB, st.leadSide == 'b' and 'LEAD' or (st.leadSide == 'a' and 'CHASE' or nil))
     local E = app.event
-    local lv = E.tracker and E.tracker:live() or nil
     local d, contacts, source = nil, nil, nil
     if E.proxNow then d, contacts, source = E.proxNow() end
+    -- 0.5.2: the tandem panel (the client's video) at the bottom in the middle, instead of the proximity bar
+    local lv = E.tracker and TP.data(E.tracker, source == 'chase' and d or nil) or nil
+    if not lv and d then lv = { prox = d, band = tandem.band(d), contacts = contacts or 0 } end
     if st.phase == 'armed' or st.phase == 'running' or lv or source then
-      proximity(o, k, d, contacts or (lv and lv.contacts), lv and lv.pass, source)
+      local kk = 1.35
+      local px, py = 960 - TP.w * kk / 2, 1080 - 22 - TP.h * kk
+      TP.draw(lv, o + vec2(px * k, py * k), kk * k, { title = source == 'chase' and 'a chase gépéről' or nil })
+      if lv and lv.pass then textC(o, k, 'ELŐZÉS', 20, 960, py - 30, U.col.orange, true) end
+      B.lastPanels.tandem = true
     end
     B.lastPanels.banner = B.voteBanner(app, o, k, st)
     if app.settings.ui.broadcastQuali == true then qualiPanel(app, o, k, 750, 330, 10) end

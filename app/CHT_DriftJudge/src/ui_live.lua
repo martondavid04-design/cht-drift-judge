@@ -7,6 +7,7 @@ local telemetry = require('src/telemetry')
 local modlist = require('src/modlist')
 local platform = require('src/platform')
 local visibility = require('src/visibility')
+local TP = require('src/ui_tandem')
 
 local Live = {}
 
@@ -33,17 +34,19 @@ Live.hudItems = {
   { key = 'faults', label = 'Hibaszámláló', desc = '1 kerék, 2 kerék, korrekció, fal utáni mentés, túldobás – a futás alatt.' },
   { key = 'last', label = 'Utolsó futás pontja', desc = 'Futás után a végső pontszám (vagy NULLÁS).' },
   { key = 'summary', label = 'Futás összesítő', desc = 'Futás közben az eddig szerzett zónapont; futás után a végső pont Line / Angle / Stílus bontásban és a hibák.' },
+  -- 0.5.2
+  { key = 'tandem', label = 'Tandem panel', desc = 'Tandemben (edzés, a saját csatád, vagy amit bíróként / közvetítőként mérsz): a két autó a szögével, a távolság nagy számmal (2 m-ig zöld, 5 m-ig narancs, fölötte piros), ① ajtó · ② tükör · ③ távolság, a chase gázpedálja. A HUD tetején.' },
 }
 
 Live.hudPresets = {
   { id = 'practice', label = 'Edzés', desc = 'Élő adatok (szög, sebesség, fokozat, kormány, pedálok, hajtás, zóna, hibák) és a futás összesítője.',
-    on = { 'angle', 'speed', 'gear', 'steer', 'gas', 'brake', 'handbrake', 'clutch', 'drive', 'zone', 'faults', 'summary' } },
+    on = { 'angle', 'speed', 'gear', 'steer', 'gas', 'brake', 'handbrake', 'clutch', 'drive', 'zone', 'faults', 'summary', 'tandem' } },
   { id = 'full', label = 'Részletes', desc = 'Minden modul be van kapcsolva (hangolás, hibakeresés).',
-    on = { 'angle', 'speed', 'gear', 'steer', 'gas', 'brake', 'handbrake', 'clutch', 'drive', 'zone', 'faults', 'last', 'summary' } },
+    on = { 'angle', 'speed', 'gear', 'steer', 'gas', 'brake', 'handbrake', 'clutch', 'drive', 'zone', 'faults', 'last', 'summary', 'tandem' } },
   { id = 'minimal', label = 'Minimál', desc = 'Csak a szög, a sebesség, a fokozat, a zóna és az utolsó pont.',
-    on = { 'angle', 'speed', 'gear', 'zone', 'last' } },
+    on = { 'angle', 'speed', 'gear', 'zone', 'last', 'tandem' } },
   { id = 'stream', label = 'Közvetítő', desc = 'Nézőknek: szög, sebesség, kormány, pedálok, zóna, hibák, pont.',
-    on = { 'angle', 'speed', 'steer', 'gas', 'brake', 'handbrake', 'zone', 'faults', 'last' } },
+    on = { 'angle', 'speed', 'steer', 'gas', 'brake', 'handbrake', 'zone', 'faults', 'last', 'tandem' } },
 }
 
 -- HUD state lives in settings.ui.hudMods = { order, off }. Older versions stored settings.ui.hud[key] = false.
@@ -74,7 +77,7 @@ Live.tabBlocks = {
   { key = 'zones', label = 'Zónák eddig', desc = 'Futás közben zónánként a Line, az Angle és a pont.' },
   { key = 'controls', label = 'Futás kezelése', desc = 'Futás lezárása, elvetése, szabad felvétel.' },
   -- 0.5.0
-  { key = 'practice', label = 'Tandem edzés', desc = 'Verseny nélkül: válaszd ki a másik autót, és minden futás után megkapod a közelséget, a szögkülönbséget, a vonalat és a kontaktusokat (F35).' },
+  { key = 'practice', label = 'Tandem edzés', desc = 'Verseny nélkül, mint egy csata: két futás, az 1. után csere, a 2. után kiderül, ki volt a jobb. Közben a tandem panel, futás után a közelség, ① ② ③, a szög, a vonal és a kontaktusok (F35, 0.5.2).' },
   { key = 'testtag', label = 'Teszt jelölése', desc = 'A futások mellé a teszt száma (pl. T82) kerül – a közös táblázatban egy teszt minden futása egyben látszik (F40).' },
 }
 
@@ -322,11 +325,16 @@ function Live.watchedName(app)
   local ok, n = pcall(ac.getDriverName, idx)
   return ok and n and n ~= '' and n or ('autó #' .. tostring(idx))
 end
-function Live.drawWatched(app, k)
+function Live.drawWatched(app, k, withButton)
   local n = Live.watchedName(app)
   if not n then return end
   U.text('Néző mód – ' .. n, 13 * (k or 1), U.col.purple, true)
   U.tip('A program azt az autót pontozza és mutatja, amelyiket a kamera követ. Ez az eredmény tájékoztató: a hivatalos pontot a pilóta saját programja küldi (Versenyzők fül). Beállítások → Figyelt autó.')
+  -- 0.5.2: a way back when the camera got stuck on another car
+  if withButton and app.camera then
+    ui.sameLine(0, 10)
+    if U.button('Vissza a saját autómhoz##camOwn', 0, false, 'A kamera vissza a saját autódra (Ctrl+Shift+V). Ha a követett autó lemegy a szerverről, a program magától visszaállítja (Beállítások → Kamera-őr).') then app.camera.own() end
+  end
 end
 
 -- Élő tab ---------------------------------------------------------------------------------------------
@@ -388,7 +396,9 @@ blockDraw.controls = function(app, live)
   if rec then ui.textColored(string.format('Felvétel: %.0f s', app.freeRecordTime()), U.col.red) end
 end
 
--- F35: tandem practice (src/practice.lua)
+-- F35: tandem practice (src/practice.lua) – 0.5.2: pairs of two runs (the roles swap after run 1), who was
+-- better after run 2, and the tandem panel (src/ui_tandem.lua)
+local function roleWord(r) return r == 'lead' and 'LEAD' or 'CHASE' end
 blockDraw.practice = function(app, live)
   local P = app.practice
   if not P then return end
@@ -396,30 +406,50 @@ blockDraw.practice = function(app, live)
   if not P.on then
     local cands = P.candidates()
     if #cands == 0 then U.text('Nincs más autó a szerveren.', 12, U.col.dim) return end
-    U.text('Ki a másik autó?', 12, U.col.dim)
+    U.text('Ki a másik autó, és ki vezet először?', 12, U.col.dim)
     for i, c in ipairs(cands) do
       if i > 12 then break end
       ui.sameLine(0, 6)
-      if U.button(c.name .. ' vezet##prL' .. c.index, 0, false, 'Ő a lead, te a chase: a program a közelségedet, a szögedet és a vonaladat méri hozzá képest.') then P.start(c.index, 'chase') end
+      if U.button(string.format('%s vezet először##prL%d', c.name, c.index), 0, false, 'Az 1. futásban ő a lead, te a chase; a 2. futásban fordítva.') then P.start(c.index, 'chase') end
       ui.sameLine(0, 4)
-      if U.button('én vezetek##prC' .. c.index, 0, false, 'Te vagy a lead, ' .. c.name .. ' a chase.') then P.start(c.index, 'lead') end
+      if U.button(string.format('én vezetek először##prC%d', c.index), 0, false, 'Az 1. futásban te vagy a lead, ő a chase; a 2. futásban fordítva.') then P.start(c.index, 'lead') end
     end
-    U.text('Csak ezen a gépen mér (nem megy sehova). A futás a lead START-áthaladásától számít, a FINISH után magától kezdődik a következő.', 11, U.col.dim)
+    U.wrapped('Két futás egy pár, mint a csatában: az 1. futás után a program magától cserél (a lead lesz a chase), a 2. után kiírja, ki volt a jobb (lead-pont + chase-pont). A futás a lead START-áthaladásától számít. Ha a szerver engedi az üzeneteket, a másik pilóta gépén is elindul, és a két gép ugyanazt az eredményt mutatja. Az eredmény sehova nem megy.', 11, U.col.dim)
   else
     local okN, other = pcall(ac.getDriverName, P.other)
-    U.text(string.format('Tandem edzés: %s %s', P.myRole == 'chase' and 'te követed:' or 'téged követ:', okN and tostring(other) or '?'), 14, U.col.text, true)
+    other = okN and tostring(other) or '?'
+    U.text(string.format('Tandem edzés (párod: %s) · %d. pár, %d. futás · te vagy a %s', other, P.pairNo or 1, P.run or 1, roleWord(P.myRole)), 14, U.col.text, true)
     ui.sameLine(0, 12)
     U.text(lv.state == 'running' and 'fut' or 'vár a lead START-áthaladására', 12, lv.state == 'running' and U.col.green or U.col.yellow)
     ui.sameLine(0, 12)
-    if U.button('Leállítás##prStop', 0, false, 'A tandem edzés vége.') then P.stop() end
-    if lv.prox then
-      local d = lv.prox
-      U.text(string.format('Közelség most: %.1f m', d), 20, d <= 3 and U.col.green or (d <= 4 and U.col.yellow or U.col.orange), true)
+    if U.button('Leállítás##prStop', 0, false, 'A tandem edzés vége (a másik gépen is).') then P.stop() end
+    ui.sameLine(0, 6)
+    if U.button('Ki kezd: csere##prSwap', 0, false, 'Újrakezdi a párt fordított sorrenddel (a másik vezet először).') then P.swapFirst() end
+    U.text(P.synced and 'A másik pilóta gépe is méri (a pontok a saját gépükről jönnek).' or 'A másik gép még nem jelzett (nincs üzenet a szerveren, vagy régebbi a programja): minden ezen a gépen mért.', 11, P.synced and U.col.green or U.col.dim)
+    TP.draw(TP.data(P.tracker), nil, 1.0)
+    -- the current pair so far
+    local pr = P.current
+    for run = 1, 2 do
+      local r = pr and pr.runs and pr.runs[run]
+      if r then
+        U.text(string.format('%d. futás – lead %s: %s%s · chase %s: %s%s', run, tostring(r.lead), U.t1(r.leadPts), r.leadSrc == 'pilot' and ' ✓' or '',
+          tostring(r.chase), U.t1(r.chasePts), r.chaseSrc == 'pilot' and ' ✓' or ''), 12, U.col.text)
+        U.tip('✓ = a pilóta saját gépéről jött (ott a saját autója pontos). Lead: a solo pont 60%-a; chase: 40 × (közelség 40% · szög 20% · vonal 20% · ① ajtó 20%).')
+      end
     end
+  end
+  -- the finished pairs: who was better
+  for i, e in ipairs(P.pairs or {}) do
+    if i > 5 then break end
+    local who = e.winner == 'tie' and 'döntetlen' or string.format('%s volt a jobb', tostring(e.winner == 'me' and e.me or e.other))
+    U.text(string.format('%s  %d. pár: %s %s – %s %s → %s', tostring(e.time or ''), e.no or 0, tostring(e.me), U.t1(e.meTotal), tostring(e.other), U.t1(e.otherTotal), who),
+      13, e.winner == 'me' and U.col.green or (e.winner == 'tie' and U.col.text or U.col.orange), i == 1)
   end
   for i, h in ipairs(P.history) do
     if i > 10 then break end
-    U.wrapped(string.format('%s  %s', tostring(h.time or ''), P.text(h)), 12, h.contacts > 0 and U.col.orange or U.col.text)
+    U.text(tostring(h.time or ''), 12, U.col.dim)
+    ui.sameLine(0, 8)
+    U.wrapped(P.text(h), 12, h.contacts > 0 and U.col.orange or U.col.dim)
   end
 end
 
@@ -447,12 +477,12 @@ end
 
 local blockSub = {
   gauge = 'szög, sebesség, pedálok, hajtás', faults = 'kategóriák és szabályok', zones = 'élő részpontok', controls = 'lezárás, elvetés, felvétel',
-  practice = 'közelség, szög, vonal – verseny nélkül', testtag = 'a teszt száma a futások mellé',
+  practice = '2 futás, csere, ki volt a jobb – verseny nélkül', testtag = 'a teszt száma a futások mellé',
 }
 
 function Live.drawTab(app)
   local live = app.judge and app.judge:live() or { state = 'idle' }
-  Live.drawWatched(app, 1.1)
+  Live.drawWatched(app, 1.1, true)
   U.text(stateNames[live.state] or live.state, 15, stateColors[live.state] or U.col.text, true)
   if live.zeroReasons and #live.zeroReasons > 0 then
     ui.sameLine(0, 12)
@@ -477,6 +507,37 @@ end
 
 -- HUD window -----------------------------------------------------------------------------------------
 
+-- 0.5.2: the tandem panel on the HUD – the tandem practice, the pilot's own battle (the client: „nem csak
+-- edzésben”), or the run a judge / the broadcaster measures; the last practice pair's result for 15 s.
+function Live.drawTandem(app, w, k)
+  if not Live.hudEnabled(app, 'tandem') then return end
+  local P = app.practice
+  local tr, kind = nil, nil
+  if app.tandemNow then tr, kind = app.tandemNow() end
+  local e = P and P.on and P.lastPair or nil
+  if e then e.shownAt = e.shownAt or os.clock() end
+  if e and os.clock() - e.shownAt < 15 then
+    local txt = e.winner == 'tie' and string.format('%d. pár: döntetlen (%s – %s)', e.no or 0, U.t1(e.meTotal), U.t1(e.otherTotal))
+      or string.format('%d. pár: %s volt a jobb (%s – %s)', e.no or 0, tostring(e.winner == 'me' and e.me or e.other), U.t1(e.meTotal), U.t1(e.otherTotal))
+    U.text(txt, 15 * k, e.winner == 'me' and U.col.green or U.col.orange, true)
+  end
+  if not tr then return end
+  if kind == 'practice' then
+    U.text(string.format('Tandem edzés · %d. pár, %d. futás · te: %s', P.pairNo or 1, P.run or 1, P.myRole == 'lead' and 'LEAD' or 'CHASE'), 12 * k, U.col.cyan, true)
+  elseif kind == 'mine' then
+    local E = app.event
+    U.text(string.format('Csata · te: %s', (E and E.trackMine == 'lead') and 'LEAD' or 'CHASE'), 12 * k, U.col.cyan, true)
+  end
+  local gap = nil
+  local E = app.event
+  if kind ~= 'practice' and E and E.proxNow then
+    local d, _, src = E.proxNow()
+    if src == 'chase' then gap = d end
+  end
+  local sc = math.min(k * 0.8, math.max(0.4, (w - 4) / TP.w))
+  TP.draw(TP.data(tr, gap), nil, sc)
+end
+
 function Live.drawHud(app)
   local ui_ = app.settings.ui
   local alpha = ui_.hudBg
@@ -489,12 +550,7 @@ function Live.drawHud(app)
   local w = math.max(160, ui.availableSpaceX())
   Live.drawWatched(app, k)
   if (ui_.testTag or '') ~= '' then U.text('teszt: ' .. tostring(ui_.testTag), 11 * k, U.col.purple) end
-  local P = app.practice
-  if P and P.on then
-    local lv = P.live()
-    U.text(lv.prox and string.format('Tandem: %.1f m', lv.prox) or 'Tandem edzés: vár', 14 * k,
-      lv.prox and (lv.prox <= 3 and U.col.green or (lv.prox <= 4 and U.col.yellow or U.col.orange)) or U.col.dim, true)
-  end
+  Live.drawTandem(app, w, k)
   Live.drawDetails(app, w, false, k)
   if not visibility.masterOn(app.settings) then
     U.text('Pályarajz: KI' .. (app.hotkeyText and ('  (' .. app.hotkeyText('zones') .. ')') or ''), 12 * k, U.col.dim)
