@@ -1,4 +1,5 @@
-// Checks the data sheet script's Discord part (tools/gsheet_collector.gs, 0.4.3) with fake Google services.
+// Checks the data sheet script's Discord part (tools/gsheet_collector.gs; 0.4.3, the messages of 0.5.2: components v2 –
+// the message is the picture, the text version in a card) with fake Google services.
 // Run: node tests/gs_discord.js   (OK / HIBA lines; exit code 1 on a failure)
 'use strict';
 const fs = require('fs');
@@ -34,8 +35,7 @@ function sheet(name) {
 const props = {};
 const cache = {};
 const requests = [];
-let discordMode = 'ok'; // 'ok' | '404' | '429'
-let chartMode = 'ok';
+let discordMode = 'ok'; // 'ok' | '404' | '429' | '400' (an old embed message: Discord does not turn it into components v2)
 let msgCounter = 100;
 function blob(bytes, type, name) {
   let n = name || 'blob';
@@ -45,16 +45,13 @@ const UrlFetchApp = {
   fetch(url, opt) {
     opt = opt || {};
     requests.push({ url, method: (opt.method || 'get').toLowerCase(), payload: opt.payload, contentType: opt.contentType });
-    if (url.indexOf('quickchart.io') >= 0) {
-      if (chartMode !== 'ok') return { getResponseCode: () => 500, getBlob: () => blob([], 'text/plain'), getContentText: () => 'x' };
-      return { getResponseCode: () => 200, getBlob: () => blob([1, 2, 3], 'image/png'), getContentText: () => '' };
-    }
     if (url.indexOf('discord.com/api/webhooks/') >= 0) {
       const m = (opt.method || 'get').toLowerCase();
       if (m === 'patch' && discordMode === '404') return { getResponseCode: () => 404, getContentText: () => '{"message":"Unknown Message"}' };
+      if (m === 'patch' && discordMode === '400') return { getResponseCode: () => 400, getContentText: () => '{"message":"Invalid Form Body"}' };
       if (discordMode === '429') return { getResponseCode: () => 429, getContentText: () => '{"retry_after":1}' };
       if (m === 'delete') return { getResponseCode: () => 204, getContentText: () => '' };
-      const id = m === 'patch' ? url.split('/messages/')[1] : String(msgCounter++);
+      const id = m === 'patch' ? url.split('/messages/')[1].split('?')[0] : String(msgCounter++);
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id }) };
     }
     return { getResponseCode: () => 404, getContentText: () => '' };
@@ -77,13 +74,13 @@ const sandbox = {
     computeDigest: (alg, s) => Array.from(crypto.createHash('md5').update(s, 'utf8').digest()),
     base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
-    newBlob: (s, t) => blob(Buffer.from(String(s)), t), gzip: (b) => b,
+    newBlob: (s, t, n) => blob(Array.isArray(s) ? Buffer.from(s) : Buffer.from(String(s)), t, n), gzip: (b) => b,
   },
   ContentService: { createTextOutput: (t) => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
   UrlFetchApp, ScriptApp: {}, DriveApp: {},
 };
 const names = Object.keys(sandbox);
-const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, dcEventPayload_, dcPodiumChart_, discordAdmin_, run_, dcTopKey_, dcEsc_, doGet };');
+const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, dcEventBoard_, dcEventMessage_, discordAdmin_, run_, dcTopKey_, dcEsc_, doGet, artTraceOn_ };');
 const G = fn(...names.map((n) => sandbox[n]));
 
 let fails = 0;
@@ -91,6 +88,7 @@ function check(c, msg) { console.log((c ? '  OK   ' : '  HIBA ') + msg); if (!c)
 const HOOK_TOP = 'https://discord.com/api/webhooks/123456789/abcDEF_toptoken-1';
 const HOOK_EV = 'https://discord.com/api/webhooks/987654321/xyzEVENT_token-2';
 const TRACK = 'dcvc_slovakiaring/dcvc_slovakiaring_layout_b';
+const V2 = 32768, SILENT = 4096;
 
 function runMsg(driver, final, extra) {
   return Object.assign({ type: 'run', driver, track: TRACK, layout: 'Alap', tag: 'futás', mode: 'online', version: '0.4.3', session: 's1', runId: 'r' + Math.random(),
@@ -98,32 +96,42 @@ function runMsg(driver, final, extra) {
 }
 function sendRun(m) { G.run_(m, null); return G.dcAfterRun_(m); }
 const discordReqs = () => requests.filter((r) => r.url.indexOf('discord.com') >= 0);
+const payloadOf = (x) => JSON.parse(typeof x.payload === 'string' ? x.payload : x.payload.payload_json);
+const filesOf = (x) => (x.payload && typeof x.payload === 'object' ? Object.keys(x.payload).filter((k) => k.indexOf('files[') === 0).sort().map((k) => x.payload[k]) : []);
+// a PNG's width and height (null if it is not a PNG)
+function pngSize(b) {
+  const u = Buffer.from(b.getBytes());
+  if (u.length < 24 || u[0] !== 137 || u.toString('ascii', 1, 4) !== 'PNG' || u.toString('ascii', 12, 16) !== 'IHDR') return null;
+  return { w: u.readUInt32BE(16), h: u.readUInt32BE(20) };
+}
+const trace = G.artTraceOn_();
+const lastDrawn = (k) => { for (let i = trace.length - 1; i >= 0; i--) if (trace[i].k === k) return trace[i].d; return null; };
 
-console.log('Discord – TOP 5:');
+console.log('Discord – TOP 5 (0.5.2: a kép maga az üzenet, components v2):');
 check(sendRun(runMsg('Anna', 80)) === '', 'webhook nélkül nem küld semmit');
 check(G.discordAdmin_({ do: 'set', kind: 'top', url: 'https://example.com/x' }).ok === false, 'rossz cím (nem Discord webhook) → elutasítva');
 check(G.discordAdmin_({ do: 'set', kind: 'top', url: HOOK_TOP }).ok === true && props.DISCORD_TOP === HOOK_TOP, 'TOP webhook beállítva');
 const st = G.discordAdmin_({ do: 'status' });
-check(st.top.indexOf('123456789') > 0 && st.top.indexOf('toptoken') < 0, 'állapot: a webhook titkos része nem látszik (' + st.top + ')');
+check(st.top.indexOf('123456789') > 0 && st.top.indexOf('toptoken') < 0 && st.style.background === 'clear', 'állapot: a webhook titkos része nem látszik; a képek stílusa: átlátszó (a bot alapja)');
 let r = sendRun(runMsg('Béla', 90));
 let d = discordReqs();
-check(r === 'elküldve' && d.length === 1 && d[0].method === 'post' && d[0].url === HOOK_TOP + '?wait=true', 'új futás → új TOP üzenet (POST ?wait=true)');
-check(d[0].payload && d[0].payload['files[0]'] && d[0].payload['files[0]'].getName() === 'dobogo.png', 'dobogó-kép csatolva (dobogo.png)');
-const pj = JSON.parse(d[0].payload.payload_json);
-check(pj.embeds[0].title === '🏆 TOP 5 – ' + TRACK + ' · Alap', 'cím: „🏆 TOP 5 – <pálya> · Alap”');
-check(pj.embeds[0].description.indexOf('🥇 **Béla** — **90.00** pont') === 0 && pj.embeds[0].description.indexOf('🥈 **Anna**') > 0, 'lista: 🥇 Béla 90.00, 🥈 Anna 80.00 (két tizedes, 0.5.0)');
-check(pj.embeds[0].image.url === 'attachment://dobogo.png' && pj.attachments[0].filename === 'dobogo.png', 'a kép a beágyazásban');
+check(r === 'elküldve' && d.length === 1 && d[0].method === 'post' && d[0].url === HOOK_TOP + '?with_components=true&wait=true', 'új futás → új TOP üzenet (POST ?with_components=true&wait=true)');
+let f = filesOf(d[0]);
+check(f.length === 1 && f[0].getName() === 'top5.png' && pngSize(f[0]) && pngSize(f[0]).w >= 900, 'a kép csatolva: top5.png, valódi PNG (' + JSON.stringify(pngSize(f[0])) + ')');
+let pj = payloadOf(d[0]);
+check(pj.flags === (V2 | SILENT) && pj.content === undefined && pj.embeds === undefined, 'components v2, @silent, nincs szöveg és embed (a bot szabálya: a kép maga az üzenet)');
+check(pj.components.length === 1 && pj.components[0].type === 12 && pj.components[0].items[0].media.url === 'attachment://top5.png' && pj.attachments[0].filename === 'top5.png',
+  'egy képgaléria a képpel (attachment://top5.png)');
 check(pj.allowed_mentions && pj.allowed_mentions.parse.length === 0, 'senkit nem jelöl meg (@everyone sem)');
-const qc = requests.filter((x) => x.url.indexOf('quickchart') >= 0).pop();
-const chart = JSON.parse(qc.payload).chart;
-let evald = null;
-try { evald = new Function('return ' + chart)(); } catch (e) { evald = null; }
-check(evald && evald.type === 'bar' && evald.data.labels.join() === '2,1' && JSON.stringify(evald.options.title.text).indexOf('TOP 5') >= 0, 'a kép leírása érvényes Chart.js (2., 1. hely sorrendben)');
-check(evald.data.datasets[0].datalabels.labels.name.formatter(0, { dataIndex: 1 })[0] === 'Béla', 'a dobogó közepén Béla');
+let lb = lastDrawn('leaderboard');
+check(lb && lb.title === 'TOP 5 · ' + TRACK && lb.side === 'Alap' && lb.entries[0].name === 'Béla' && lb.entries[0].value === '90.00' && lb.entries[0].unit === 'pont' &&
+  lb.entries[1].name === 'Anna' && lb.entries[1].value === '80.00', 'a képen: TOP 5 · pálya, Alap; 1. Béla 90.00 pont, 2. Anna 80.00 (két tizedes)');
 const n0 = discordReqs().length;
 for (let i = 0; i < 3; i++) sendRun(runMsg('Pilóta' + i, 60 + i));
 check(discordReqs().length === n0 + 3, 'a TOP 5 feltöltődik: minden új pilóta szerkesztés (' + (discordReqs().length - n0) + ')');
-check(discordReqs().slice(-1)[0].method === 'patch' && discordReqs().slice(-1)[0].url === HOOK_TOP + '/messages/100', 'szerkesztés: PATCH /messages/<id>');
+const lastEdit = discordReqs().slice(-1)[0];
+check(lastEdit.method === 'patch' && lastEdit.url === HOOK_TOP + '/messages/100?with_components=true' && payloadOf(lastEdit).flags === V2 && filesOf(lastEdit)[0].getName() === 'top5.png',
+  'szerkesztés: PATCH /messages/<id>?with_components=true, új képpel');
 const n1 = discordReqs().length;
 r = sendRun(runMsg('Lassú', 50));
 check(r === '' && discordReqs().length === n1, 'a 5. helynél gyengébb futás: nincs Discord-kérés (előszűrés)');
@@ -132,16 +140,28 @@ check(r === '' && discordReqs().length === n1, 'a néző gépén bírált futás
 r = sendRun(runMsg('Nullás', 99, { summary: { final: 99, zero: true } }));
 check(r === '', 'nullás futás nem számít');
 r = sendRun(runMsg('Csúcs', 95));
-check(r === 'szerkesztve', 'új első hely → szerkesztés');
+const rec = discordReqs().slice(n1).find((x) => x.method === 'post');
+check(r === 'szerkesztve' && rec && filesOf(rec)[0].getName() === 'palyacsucs.png' && payloadOf(rec).flags === V2,
+  'új első hely → a TOP szerkesztve, és külön „Új pályacsúcs” kép-üzenet (értesít: nem @silent)');
+const card = lastDrawn('card');
+check(card && card.title === 'Csúcs' && card.big.value === '95.00' && card.crown && card.chips.some((c) => c.text === 'Előző: Béla · 90.00'), 'a pályacsúcs kártyája: Csúcs, 95.00, korona, „Előző: Béla · 90.00”');
 discordMode = '404';
 r = sendRun(runMsg('Csúcs2', 96));
 check(r === 'elküldve' && discordReqs().slice(-1)[0].method === 'post', 'ha az üzenetet törölték a csatornából: újat küld');
+discordMode = '400';
+const n2 = discordReqs().length;
+r = sendRun(runMsg('Csúcs2b', 96.5));
+const k2 = discordReqs().slice(n2).map((x) => x.method).join();
+check(r === 'elküldve' && k2 === 'post,patch,delete,post', 'régi (embedes) üzenet, amit a Discord nem alakít át: törli és újat küld (' + k2 + ')');
 discordMode = 'ok';
-chartMode = 'bad';
+props.DISCORD_IMAGE = '0';
 r = sendRun(runMsg('Csúcs3', 97));
-const last = discordReqs().slice(-1)[0];
-check(r === 'szerkesztve' && typeof last.payload === 'string' && JSON.parse(last.payload).embeds[0].image === undefined, 'ha a kép nem készül el: kép nélkül megy (nem marad el)');
-chartMode = 'ok';
+let last = discordReqs().filter((x) => x.method === 'patch').slice(-1)[0];
+pj = payloadOf(last);
+check(r === 'szerkesztve' && typeof last.payload === 'string' && pj.attachments.length === 0 && pj.components[0].type === 17 && pj.components[0].accent_color === 0xF5C451 &&
+  pj.components[0].components[0].content.indexOf('## 🏆 TOP 5 – ') === 0 && pj.components[0].components[0].content.indexOf('🥇 **Csúcs3** — **97.00** pont') > 0,
+  'kép nélkül (DISCORD_IMAGE = 0): szöveges kártya (a bot szöveges boardja: ## cím, arany szél), a régi kép lekerül');
+delete props.DISCORD_IMAGE;
 check(G.dcEsc_('*Csillag_Név*') === '\\*Csillag\\_Név\\*', 'a nevek nem formáznak a Discordon (csillag, aláhúzás)');
 
 console.log('Discord – jelenlegi verseny:');
@@ -155,10 +175,12 @@ check(G.dcAfterEvent_(evMsg(ev)) === 'még nincs mit küldeni', '1 kvalifikált 
 ev.quali.table.push({ name: 'Béla', place: 2, status: 'ok', best: { final: 85.5 }, second: { zero: true } }, { name: 'Cili', status: 'out', why: 'két nullás kör – kiesett' });
 r = G.dcAfterEvent_(evMsg(ev));
 let e1 = discordReqs().slice(-1)[0];
-let p1 = JSON.parse(e1.payload);
-check(r === 'elküldve' && e1.url === HOOK_EV + '?wait=true', 'kvalifikáció 2 pilótával → üzenet a verseny-webhookra');
-check(p1.embeds[0].title === '🏁 CHT verseny – Kvalifikáció · 2 pilóta' && p1.embeds[0].description.indexOf('1.   Anna') > 0 && p1.embeds[0].description.indexOf('két nullás') > 0,
-  'kvali-táblázat: helyezés, név, legjobb / 2. futás, kiesett');
+let p1 = payloadOf(e1);
+check(r === 'elküldve' && e1.url === HOOK_EV + '?with_components=true&wait=true' && filesOf(e1)[0].getName() === 'kvalifikacio.png' && p1.components[0].type === 12 && p1.flags === (V2 | SILENT),
+  'kvalifikáció 2 pilótával → kép-üzenet a verseny-webhookra (kvalifikacio.png, @silent)');
+const qd = lastDrawn('quali');
+check(qd.title === 'CHT verseny' && qd.rows[0].name === 'Anna' && qd.rows[0].best === '91.20' && qd.rows[0].second === '88.00' && qd.rows[1].secondZero === true &&
+  qd.rows[2].out === true && qd.rows[2].why === 'két nullás kör – kiesett' && qd.sub.indexOf('december 5') > 0, 'a kvali-tábla: helyezés, név, legjobb / 2. futás (nullás), kiesett; dátum: december 5');
 check(G.dcAfterEvent_(evMsg(ev)) === 'nem változott', 'ugyanaz az állás: nem küldi újra');
 ev.phase = 'bracket';
 ev.bracket = { size: 4, rounds: [
@@ -167,11 +189,10 @@ ev.bracket = { size: 4, rounds: [
 ev.standings = [{ range: '3–4', name: 'Dani', stage: 'Elődöntő', quali: 4 }, { range: '3–4', name: 'Béla', stage: 'Elődöntő', quali: 2 }];
 r = G.dcAfterEvent_(evMsg(ev));
 e1 = discordReqs().slice(-1)[0];
-// (0.5.0: during the bracket the message carries the bracket picture – multipart)
-p1 = JSON.parse(typeof e1.payload === 'string' ? e1.payload : e1.payload.payload_json);
-check(r === 'szerkesztve' && e1.method === 'patch', 'tábla: ugyanaz az üzenet szerkesztve');
-check(p1.embeds[0].title.indexOf('Top 4 · most: Döntő') > 0 && p1.embeds[0].description.indexOf('Elődöntő: **Emil** › Béla (One More Time után)') > 0 &&
-  p1.embeds[0].description.indexOf('**Még versenyben:** Anna, Emil') > 0, 'csaták, továbbjutók, még versenyben');
+check(r === 'szerkesztve' && e1.method === 'patch' && filesOf(e1)[0].getName() === 'agrajz.png', 'tábla: ugyanaz az üzenet szerkesztve, a képe az ágrajz');
+const bd = lastDrawn('bracket');
+check(bd.side === 'Top 4 · Döntő' && bd.rounds[0].battles[1].winner === 'b' && bd.rounds[0].battles[1].omt === true && bd.rounds[1].battles[0].a === 'Anna' && !bd.champion,
+  'az ágrajzon: Top 4 · Döntő; Emil továbbjutott OMT után; a döntő Anna – Emil; még nincs győztes');
 ev.phase = 'done';
 ev.bracket.rounds[1].battles[0].winner = 'b';
 ev.standings = [{ place: 1, name: 'Emil', stage: 'Győztes', quali: 3 }, { place: 2, name: 'Anna', stage: 'Döntő', quali: 1 },
@@ -179,17 +200,20 @@ ev.standings = [{ place: 1, name: 'Emil', stage: 'Győztes', quali: 3 }, { place
   { name: 'Cili', stage: 'Kvalifikáció', out: true, why: 'két nullás kör – kiesett' }];
 r = G.dcAfterEvent_(evMsg(ev));
 e1 = discordReqs().slice(-1)[0];
-p1 = JSON.parse(e1.payload.payload_json);
-check(r === 'szerkesztve' && e1.payload['files[0]'] && p1.embeds[0].image.url === 'attachment://dobogo.png', 'végeredmény: dobogó-képpel szerkesztve');
-check(p1.embeds[0].title === '🏁 CHT verseny – Végeredmény' && p1.embeds[0].description.indexOf('🥇 **Emil** – Győztes\n🥈 **Anna** – Döntő\n🥉 **Béla** – Elődöntő') > 0,
-  'dobogó: 🥇 Emil, 🥈 Anna, 🥉 Béla');
-check(p1.embeds[0].description.indexOf('4.     Dani') > 0 && p1.embeds[0].description.indexOf('(kvali 4.)') > 0, '4. hely és lejjebb: táblázatban, kvali-helyezéssel');
-const qc2 = requests.filter((x) => x.url === 'https://quickchart.io/chart' && JSON.parse(x.payload).width === 900).pop(); // (0.5.0: the podium; the Facebook / bracket pictures are other requests)
-const ch2 = new Function('return ' + JSON.parse(qc2.payload).chart)();
-check(ch2.data.labels.join() === '2,1,3' && ch2.data.datasets[0].datalabels.labels.name.formatter(0, { dataIndex: 1 }).join('|') === 'Emil|Győztes', 'a kép: 2–1–3 dobogó, középen Emil – Győztes');
+p1 = payloadOf(e1);
+const fn2 = filesOf(e1).map((x) => x.getName());
+check(r === 'szerkesztve' && fn2.join() === 'vegeredmeny.png,agrajz.png,facebook.png' && p1.components.map((c) => c.type).join() === '12,12,13',
+  'végeredmény: dobogós kép + ágrajz + letölthető Facebook-kép (galéria, galéria, fájl)');
+const fbs = pngSize(filesOf(e1)[2]);
+check(fbs && fbs.w === 1080 && fbs.h === 1080, 'a Facebook-kép 1080 × 1080');
+const ld = lastDrawn('leaderboard');
+check(ld.sub.indexOf('Végeredmény · ') === 0 && / · Alap$/.test(ld.sub), 'a kép alcíme: Végeredmény · pálya · Alap');
+check(ld.entries.map((e) => e.name + ':' + e.value).slice(0, 4).join() === 'Emil:Győztes,Anna:Döntő,Béla:Elődöntő,Dani:Elődöntő' && ld.entries[0].extra === 'kvali 3.' &&
+  ld.entries[4].muted && ld.entries[4].value === 'két nullás kör – kiesett', 'dobogó: Emil, Anna, Béla; 4. Dani; Cili kiesett (halványan)');
+check(lastDrawn('facebook').rest.join() === '4. Dani' && lastDrawn('facebook').entries[0].name === 'Emil', 'a Facebook-képen: dobogó + „4. Dani”');
 ev.discord = false;
 r = G.dcAfterEvent_(evMsg(ev));
-check(r === 'törölve' && discordReqs().slice(-1)[0].method === 'delete', 'a Verseny fülön kikapcsolva (pl. próbaverseny): az üzenet törlődik');
+check(r === 'törölve' && discordReqs().slice(-1)[0].method === 'delete' && discordReqs().slice(-1)[0].url.indexOf('?') < 0, 'a Verseny fülön kikapcsolva (pl. próbaverseny): az üzenet törlődik');
 check(G.dcAfterEvent_(evMsg(ev)) === 'kikapcsolva', '…és nem jön vissza');
 discordMode = '429';
 ev.discord = true;
@@ -201,11 +225,16 @@ const stat = G.discordAdmin_({ do: 'status' });
 check(stat.ok && stat.event.indexOf('987654321') > 0 && stat.messages >= 2, 'állapot: mindkét webhook és az üzenetek');
 const old = JSON.parse(JSON.stringify(ev));
 delete old.standings;
-const po = G.dcEventPayload_(old);
-check(po.payload.embeds[0].description.indexOf('🥇 **Emil** – Győztes\n🥈 **Anna** – Döntő\n🥉 **Béla** – Elődöntő') > 0 && po.payload.embeds[0].description.indexOf('4.     Dani') > 0,
-  'régi (0.4.3 előtti) versenynél a script maga számolja a helyezéseket – ugyanaz');
+const ob = G.dcEventBoard_(old);
+check(ob.data.entries.map((e) => e.name).slice(0, 4).join() === 'Emil,Anna,Béla,Dani', 'régi (0.4.3 előtti) versenynél a script maga számolja a helyezéseket – ugyanaz');
+props.DISCORD_IMAGE = '0';
+const tm = G.dcEventMessage_(old, G.dcEventBoard_(old), true);
+const tt = tm.components[0].components.map((c) => c.content).join('\n');
+check(tm.components[0].type === 17 && tt.indexOf('## 🏁 CHT verseny – Végeredmény') === 0 && tt.indexOf('🥇 **Emil** – Győztes\n🥈 **Anna** – Döntő\n🥉 **Béla** – Elődöntő') > 0 && tt.indexOf('4.     Dani') > 0,
+  'kép nélkül: a végeredmény szöveges kártyán (dobogó, 4. helytől táblázat)');
+delete props.DISCORD_IMAGE;
 const prev = G.discordAdmin_({ do: 'preview', kind: 'top', track: TRACK, layout: 'Alap' });
-check(prev.ok && prev.payload.embeds[0].title.indexOf('TOP 5') > 0, 'előnézet küldés nélkül');
+check(prev.ok && prev.message.components[0].type === 12 && /^top5\.png \(\d+ bájt\)$/.test(prev.message.files[0]), 'előnézet küldés nélkül (' + prev.message.files[0] + ')');
 
 console.log(fails ? fails + ' HIBA' : 'mind OK');
 process.exit(fails ? 1 : 0);

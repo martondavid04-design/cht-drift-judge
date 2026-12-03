@@ -3,7 +3,8 @@ CornerHuntersTeam drift bírói rendszer Assetto Corsához
 =====================================================================
 
 TARTALOM
-  0. Új a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
+  0. Új a 0.5.2-ben (a Discord-üzenetek a gamingbot módján: az üzenet maga a kép; csak a táblázat scriptje),
+     a 0.5.1-ben (nincs weboldal – ami rajta volt, a játékba és Discordra került; 3D visszajátszás,
      pilóta-lap fejlődési grafikonnal, egymás elleni mérleg, bírói egyetértés, chat-üzenetek, „Következő
      csata” és a bírók döntése a közvetítésen, pályaterv-változatok összevetése, a futás körülményei, élő
      állás Discordon), a 0.5.0-ban (mindenki ugyanazt a pontot látja; két tizedes; az elfogadott ötletek F01–F41:
@@ -31,11 +32,37 @@ TARTALOM
   1. Telepítés
   2. Pályaterv készítése
   3. Futás és eredmény
-  4. TESZTELÉSI TERV – pontos lépések (T01–T112)
+  4. TESZTELÉSI TERV – pontos lépések (T01–T114)
   5. Mit küldjetek vissza
   6. Alapbeállítások
   7. Tesztjegyzőkönyv (kitöltendő minta)
 
+
+0. ÚJ A 0.5.2-BEN (2026-12-03, csak a táblázat scriptje – a játékban nincs változás)
+---------------------------------------------------------------------------------
+  A DISCORD-ÜZENETEK ÚJ KINÉZETE, a gamingbot szabályai szerint:
+  • Az üzenet maga a kép (Discord „components v2”): nincs embed-keret, nincs szöveg a kép körül. Csak az élő
+    verseny-üzenetben van egy rövid sor a kép alatt (ki megy most, ki készül, hányadik futás, ki vezet) – ha
+    csak ez változik, a kép marad, csak a sor frissül.
+  • A képek a bot „képes boardjainak” stílusában: átlátszó háttér (mindenkinek a saját Discord-háttere
+    látszik), Inter betűtípus, a bot „Alap” témájának színei, dobogó koronával, kezdőbetűs színes avatarok
+    (a név saját színével), chipek, számdobozok; széles elrendezés (gépen nagyban látszik); az üres szél
+    levágva, a telefon lekerekített sarka nem vág bele.
+  • A képeket a script maga rajzolja (a QuickChart kimaradt): TOP 5 (dobogó + autónként a legjobb), új
+    pályacsúcs (kártya koronával), heti összefoglaló (számok, mi történt, a hét legjobbjai), bejelentő
+    (kártya), kvalifikáció (táblázat érmekkel), ágrajz (a mostani csata kiemelve, OMT, győztes koronával),
+    végeredmény (dobogó, helyezések, a bírók egyetértése; alatta az ágrajz és a Facebook-kép letölthető
+    fájlként), bajnokság (dobogó + pontok).
+  • Kép nélkül (DISCORD_IMAGE = 0, vagy ha egy kép nem készülne el): a régi szöveg egy kártyán (## cím,
+    színes szél, -# lábléc), mint a bot szöveges boardjai.
+  • A frissülő üzenetek (TOP 5, verseny, bajnokság) helyben szerkesztődnek és nem értesítenek; az új
+    pályacsúcs, a heti összefoglaló és a bejelentő értesít. A régi (embedes) üzeneteket a Discord nem
+    alakítja át: az első frissítéskor a script törli, és újat küld.
+  • A Facebook-kép (1080 × 1080, a téma saját hátterével, logóval, ha a LOGO_URL egy PNG-kép címe): a
+    játék „Facebook-kép” gombja a script Drive-mappájába menti, és linkkel megnyitja. T113, T114.
+  • Beállítás (olvasó kulccsal): do=style (a képek kinézete, mint a bot „Képes boardok” lapja: háttér,
+    szöveg, téma, sarkok, fények, élesség), do=demo&notes=1 (minden üzenetfajta egyszer, kitalált adatokkal,
+    magyarázó kártyákkal). A script szerkesztőjében: mintaDiscord() (ugyanez), kepIdo() (a rajzolás ideje).
 
 0. ÚJ A 0.5.1-BEN (a válaszok alapján, 2026-12-02)
 --------------------------------------------------
@@ -1574,6 +1601,17 @@ T112 – Az új részek angolul (0.5.1, F41)
   Lépések: „EN”, és nézzétek meg: pilóta-lap, Csata nézet (egymás ellen), Végeredmény (bírók),
   közvetítés (következő csata, döntés), 3D visszajátszás, összevetés, körülmények.
   Elvárt: minden felirat angolul (a nevek maradnak).
+
+T113 – A Discord-üzenetek képként (0.5.2)
+  Lépések: egy futás, ami bekerül a TOP 5-be; egy próbaverseny a kvalifikációtól a végeredményig.
+  Elvárt: a TOP csatornán a TOP 5 kép (dobogó, autónként a legjobb), szerkesztve, nem új üzenetként; a verseny
+  csatornán egy üzenet: kvali-táblázat → ágrajz (alatta élő sor) → végeredmény + ágrajz + Facebook-kép fájl.
+  Gépen és telefonon is olvasható; a nevek ékezetesen. Ha valami nem jó, képernyőkép.
+
+T114 – Facebook-kép gomb (0.5.2)
+  Lépések: egy befejezett próbaverseny Végeredmény nézete → „Facebook-kép”.
+  Elvárt: a böngészőben megnyílik a négyzetes kép (a Google Drive-ról); ha a LOGO_URL be van állítva
+  (PNG kép címe), a logó a bal felső sarokban.
 
 === B BLOKK – MÁSODIK ALKALOM (kb. 1,5 óra) ===
 

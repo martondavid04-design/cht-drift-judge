@@ -60,14 +60,10 @@ const UrlFetchApp = {
   fetch(url, opt) {
     opt = opt || {};
     requests.push({ url, method: (opt.method || 'get').toLowerCase(), payload: opt.payload, contentType: opt.contentType });
-    if (url === 'https://quickchart.io/chart/create') {
-      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ success: true, url: 'https://quickchart.io/chart/render/zz-' + requests.length }) };
-    }
-    if (url.indexOf('quickchart.io') >= 0) return { getResponseCode: () => 200, getBlob: () => blob([1, 2, 3], 'image/png'), getContentText: () => '' };
     if (url.indexOf('discord.com/api/webhooks/') >= 0) {
       const m = (opt.method || 'get').toLowerCase();
       if (m === 'delete') return { getResponseCode: () => 204, getContentText: () => '' };
-      const id = m === 'patch' ? url.split('/messages/')[1] : String(msgCounter++);
+      const id = m === 'patch' ? url.split('/messages/')[1].split('?')[0] : String(msgCounter++);
       return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ id }) };
     }
     const fm = url.match(/drive\/v3\/files\/([^?]+)\?alt=media/);
@@ -102,7 +98,7 @@ const sandbox = {
     computeDigest: (alg, s) => Array.from(crypto.createHash('md5').update(s, 'utf8').digest()),
     base64EncodeWebSafe: (b) => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     DigestAlgorithm: { MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
-    newBlob: (s, t) => blob(Buffer.from(s instanceof Buffer || Array.isArray(s) ? s : String(s)), t), gzip: (b) => b,
+    newBlob: (s, t, n) => blob(Buffer.from(s instanceof Buffer || Array.isArray(s) ? s : String(s)), t, n), gzip: (b) => b,
     ungzip: (b) => ({ getDataAsString: () => Buffer.from(b.getBytes()).toString('utf8') }),
   },
   ContentService: { createTextOutput: (t) => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } },
@@ -111,7 +107,7 @@ const sandbox = {
 };
 const names = Object.keys(sandbox);
 const fn = new Function(...names, src + '\nreturn { dcAfterRun_, dcAfterEvent_, run_, event_, pilot_, h2h_, judges_, layoutVersions_, evBattles_, evJudges_, ' +
-  'dcLive_, dcEventPayload_, dcEventUpdate_, doGet, sheet_ };');
+  'dcLive_, dcEventBoard_, dcEventUpdate_, doGet, sheet_, artTraceOn_ };');
 const G = fn(...names.map((n) => sandbox[n]));
 
 let fails = 0;
@@ -222,35 +218,42 @@ console.log('Élő állás a Discord-üzenetben (F55):');
 const q = { format: 'cht-drift-event', id: 'v5', name: 'Élő teszt', track: EVTRACK, layout: 'Alap', created: '2026.12.02. 20:00:00', rev: 1, phase: 'quali', discord: true,
   director: { name: 'Ati' }, quali: { table: [], order: ['Anna', 'Béla', 'Cili'], pos: 2 } };
 check(G.dcLive_(q) === '🔴 **Most:** Béla · **Készül:** Cili', 'kvalifikáció: „Most: Béla · Készül: Cili” (a sorrendből)');
+const drawn = G.artTraceOn_();
+const lastDrawn = (k) => { for (let i = drawn.length - 1; i >= 0; i--) if (drawn[i].k === k) return drawn[i].d; return null; };
+const filesOf = (x) => (x.payload && typeof x.payload === 'object' ? Object.keys(x.payload).filter((k) => k.indexOf('files[') === 0).sort().map((k) => x.payload[k]) : []);
+const comps = (x) => payloadOf(x).components;
 let dr = G.dcEventUpdate_(q, false);
 let lastMsg = discordReqs().slice(-1)[0];
-check(dr === 'elküldve' && payloadOf(lastMsg).embeds[0].description.indexOf('**Most:** Béla') > 0, 'a kvalifikáció elején már kimegy az üzenet (ki fut most)');
+check(dr === 'elküldve' && comps(lastMsg).map((c) => c.type).join() === '12,10' && comps(lastMsg)[1].content === '🔴 **Most:** Béla · **Készül:** Cili',
+  'a kvalifikáció elején már kimegy az üzenet: a kép, alatta egy sor – ki fut most (a bot szabálya: rövid sor a kép alatt)');
 const br = { format: 'cht-drift-event', id: 'v6', name: 'Élő tábla', track: EVTRACK, layout: 'Alap', created: '2026.12.02. 20:00:00', rev: 1, phase: 'bracket', discord: true,
   director: { name: 'Ati' }, quali: { table: [{ name: 'Anna', place: 1, status: 'ok' }, { name: 'Béla', place: 2, status: 'ok' }] },
   bracket: { size: 2, rounds: [{ name: 'Döntő', battles: [{ id: 'r1b1', a: 'Anna', b: 'Béla' }] }] },
   current: { battle: 'r1b1', state: 'armed', run: 1, leadSide: 'b' } };
 check(G.dcLive_(br) === '🔴 **Most:** Döntő · **Anna** – **Béla** · 1. futás (Béla vezet): rajtra kész', 'tábla: „Most: Döntő · Anna – Béla · 1. futás (Béla vezet): rajtra kész”');
-let gvN = requests.filter((x) => x.url === 'https://quickchart.io/graphviz').length;
+let pics = drawn.filter((x) => x.k === 'bracket').length;
 G.dcEventUpdate_(br, false);
 lastMsg = discordReqs().slice(-1)[0];
-check(requests.filter((x) => x.url === 'https://quickchart.io/graphviz').length === gvN + 1 && lastMsg.payload['files[0]'], 'első üzenet: az ágrajz-képpel');
+check(drawn.filter((x) => x.k === 'bracket').length === pics + 1 && filesOf(lastMsg)[0].getName() === 'agrajz.png' && lastDrawn('bracket').rounds[0].battles[0].current === true,
+  'első üzenet: az ágrajz-képpel, a mostani csata kiemelve');
 br.current.state = 'running'; br.rev = 2;
 G.dcEventUpdate_(br, false);
 lastMsg = discordReqs().slice(-1)[0];
 const pl = payloadOf(lastMsg);
-check(requests.filter((x) => x.url === 'https://quickchart.io/graphviz').length === gvN + 1 && lastMsg.method === 'patch' && pl.attachments === undefined &&
-  pl.embeds[0].image.url === 'attachment://agrajz.png' && pl.embeds[0].description.indexOf(': fut') > 0,
-  'csak az élő sor változott: szerkesztés új kép nélkül, a régi kép marad (nincs attachments mező)');
+check(drawn.filter((x) => x.k === 'bracket').length === pics + 1 && lastMsg.method === 'patch' && pl.attachments === undefined && typeof lastMsg.payload === 'string' &&
+  pl.components[0].items[0].media.url === 'attachment://agrajz.png' && pl.components[1].content.indexOf(': fut') > 0,
+  'csak az élő sor változott: szerkesztés új kép nélkül, a régi kép marad (nincs attachments mező, nem rajzol újra)');
 br.current.state = 'voting'; br.rev = 3;
 G.dcEventUpdate_(br, false);
-check(payloadOf(discordReqs().slice(-1)[0]).embeds[0].description.indexOf('a bírók szavaznak') > 0, '…szavazás alatt: „a bírók szavaznak”');
+check(payloadOf(discordReqs().slice(-1)[0]).components[1].content.indexOf('a bírók szavaznak') > 0, '…szavazás alatt: „a bírók szavaznak”');
 br.bracket.rounds[0].battles[0].winner = 'b'; br.current.state = 'decided'; br.phase = 'done'; br.rev = 4;
 br.bracket.rounds[0].battles[0].votes = { p1: { 'Bíró A': 'b', 'Bíró B': 'b' } };
 G.dcEventUpdate_(br, false);
 lastMsg = discordReqs().slice(-1)[0];
-const fd = payloadOf(lastMsg).embeds[0].description;
-check(requests.filter((x) => x.url === 'https://quickchart.io/graphviz').length === gvN + 2 && fd.indexOf('🔴') < 0 && fd.indexOf('**Bírók** (a szavazat egyezett a döntéssel): Bíró A 1/1 · Bíró B 1/1') > 0,
-  'eldőlt (végeredmény): új ágrajz, nincs élő sor, a bírók egyetértése a végeredmény alatt (F47)');
+const fd = lastDrawn('leaderboard');
+check(drawn.filter((x) => x.k === 'bracket').length === pics + 2 && !comps(lastMsg).some((c) => c.type === 10) &&
+  fd.chips.map((c) => c.text).join() === 'Bíró A · 1/1,Bíró B · 1/1' && fd.chipsTitle.indexOf('Bírók') === 0,
+  'eldőlt (végeredmény): új ágrajz, nincs élő sor, a bírók egyetértése a végeredmény képén (F47)');
 
 console.log('Közös pályaterv korábbi változatai (F52) – ?action=layoutversions:');
 const H2 = ['Feltöltve', 'Pálya', 'Név', 'Szerző', 'Verzió', 'Mód', 'Állapot', 'Bájt', 'Részek'];
