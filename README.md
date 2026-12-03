@@ -160,7 +160,10 @@ Pályát offline, a telepített appal lehet készíteni (egyjátékos mód), és
   táblázatos számjegyek), ikonok (a gamingbot koronája, érmei, kupája, tüze + Noto emojik), saját PNG-író
   (LZ77 + fix Huffman) és -olvasó (inflate), átlátszó szél levágása 6 CSS px margóval és a telefonos sarok
   szerint (`artTrim_`, mint a bot `trim_transparent`-je). A boardok (`artLeaderboard_`, `artCard_`, `artStats_`,
-  `artQuali_`, `artBracket_`, `artFacebook_`) a bot `board.css`-ének méreteit követik.
+  `artQuali_`, `artBracket_`, `artFacebook_`) a bot `board.css`-ének méreteit követik, és a Discord képdobozához
+  igazodnak (asztali gépen legfeljebb kb. 600 × 350 CSS px: a magasabb kép kisebb betűkkel látszik) – a TOP 5-ben az
+  autónkénti lista a dobogó mellett, a végeredményben a bírói egyezés egy sorban.
+- Discord-korlát: a válasz `X-RateLimit-*` fejlécei szerint vár, HTTP 429-nél `retry_after` után újra próbál.
 - Kinézet: Script Properties `ART_STYLE` (`do=style`): háttér clear / theme, szöveg light / outline / dark,
   téma (alap, midnight, neon, forest, sunset, light) + saját színek, sarkok, fények, élesség – mint a bot
   „Képes boardok” beállításai, ugyanazokkal az alapokkal.

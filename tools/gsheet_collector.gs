@@ -669,7 +669,7 @@ function dcTopMessage_(track, layout, res) {
   const where = all ? 'minden pálya' : dcTrack_(track);
   const top = (res.top || []).slice(0, 5);
   const byCar = (res.byCar || []).length >= 2 ? res.byCar.slice(0, 8) : [];
-  const footer = res.drivers + ' pilóta · ' + res.runs + ' futás · a pilóták saját gépének eredménye, nullás és bírói levonás nélkül';
+  const footer = res.drivers + ' pilóta · ' + res.runs + ' futás · saját gépen mért pont, nullás és bírói levonás nélkül';
   const png = dcDraw_('TOP', function () {
     return artLeaderboard_({
       title: 'TOP 5 · ' + where, icon: 'trophy', side: all ? '' : (layout || ''), sub: 'Minden idők legjobbjai · pilótánként a legjobb futás',
@@ -847,15 +847,14 @@ function dcEventBoard_(ev) {
     const top = entries.filter(function (e) { return e; });
     const rest = st.filter(function (e) { return !(e.place && e.place <= 3); }).slice(0, 29).map(function (e) {
       return e.out ? { name: e.name, rankText: '–', value: e.why || 'kiesett', muted: true }
-        : { name: e.name, rankText: e.place ? e.place + '.' : e.range + '.', value: e.stage, extra: e.quali && e.stage !== 'Kvalifikáció' ? 'kvali ' + e.quali + '.' : '' };
+        : { name: e.name, rankText: e.place ? e.place + '.' : e.range + '.', value: e.stage === 'Kvalifikáció' ? 'Kvali' : e.stage, extra: e.quali && e.stage !== 'Kvalifikáció' ? 'kvali ' + e.quali + '.' : '' };
     });
     const js = evJudges_(ev);
     const judges = Object.keys(js).sort(function (x, y) { return js[y][0] - js[x][0] || (x < y ? -1 : 1); }).map(function (n) {
       return { icon: null, text: n + ' · ' + js[n][1] + '/' + js[n][0] + (js[n][2] ? ' · ' + js[n][2] + ' OMT' : '') };
     });
     const data = { title: name, icon: 'trophy', side: day, sub: 'Végeredmény · ' + where, entries: top.concat(rest),
-      chipsTitle: judges.length ? 'Bírók – a szavazat egyezett a döntéssel' : '', chipsIcon: 'judge', chips: judges,
-      footer: 'A verseny véget ért · az ágrajz a következő képen' };
+      chipsTitle: judges.length ? 'Bírói egyezés' : '', chipsIcon: 'judge', chips: judges, footer: '' };
     return { kind: 'done', data: data, sig: dcHash_(['done', data, dcEventBracket_(ev, true)]) };
   }
   if (ev.phase === 'bracket' && ev.bracket) {
@@ -3175,7 +3174,7 @@ ArtBoard_.prototype.row = function (x, y, w, e, o) {
 ArtBoard_.prototype.podium = function (x, y, w, entries, size) {
   const P = this.P;
   const S = {
-    side: { pw: 80, gap: 6, av: [66, 54, 50], fs: [25, 21, 19], step: [62, 44, 32], sfs: 24, nm: 14.5, amt: 14 },
+    side: { pw: 88, gap: 8, av: [66, 54, 50], fs: [25, 21, 19], step: [50, 36, 26], sfs: 22, nm: 14.5, amt: 14 },
     stack: { pw: 120, gap: 10, av: [62, 52, 48], fs: [24, 20, 18], step: [46, 34, 24], sfs: 22, nm: 16, amt: 15 },
     big: { pw: 136, gap: 12, av: [82, 66, 60], fs: [30, 25, 23], step: [84, 60, 44], sfs: 30, nm: 16, amt: 15 }
   }[size || 'side'];
@@ -3203,7 +3202,11 @@ ArtBoard_.prototype.podium = function (x, y, w, entries, size) {
     const a = S.av[i];
     self.avatar(e.name, mid - a / 2, yy, a, { ring: rings[i], ringW: 3, font: S.fs[i], glow: i === 0 ? P.gold : null });
     yy += a + 7;
-    self.text(e.name, mid, yy, Object.assign({}, nst, { align: 'center', max: S.pw + (size === 'side' ? 8 : 0) }));
+    // a long name: smaller (down to 12 px, on the same line height) before it is cut
+    const nmax = S.pw + (size === 'side' ? 10 : 0);
+    let nfs = S.nm;
+    while (nfs > 12 && self.w(e.name, Object.assign({}, nst, { size: nfs })) > nmax) nfs -= 0.5;
+    self.text(e.name, mid, yy + (artLh_(nst) - nfs * 1.3) / 2, Object.assign({}, nst, { size: nfs, align: 'center', max: nmax }));
     yy += artLh_(nst);
     // value: bold in the text colour, the unit muted
     const vst = self.T(S.amt, 800, null, { tnum: true }), ust = ast;
@@ -3264,11 +3267,25 @@ function artTrace_(k, d) { if (ART_TRACE) ART_TRACE.push({ k: k, d: d }); }
 // section: { title, icon, rows: [{ left, mid, value }] }, chipsTitle, chips: [{ icon, text }], footer }
 function artLeaderboard_(d, file) {
   artTrace_('leaderboard', d);
-  const B = new ArtBoard_(560, 'lb', { wide: true });
+  // 600 wide: Discord shows a picture in at most 600 × 350 CSS px – the board is laid out to stay near that box
+  const B = new ArtBoard_(600, 'lb', { wide: true });
   const P = B.P;
   B.header(d.title, d.icon || 'trophy', d.side, true);
   if (d.sub) B.sub(d.sub);
   const entries = d.entries || [];
+  const secRows = d.section && d.section.rows && d.section.rows.length ? d.section.rows : [];
+  let secDone = false;
+  // the section's rows (a car · its best driver · the points) in one column from y; returns the height used
+  const secList = function (x, y, w, rows, pitch) {
+    const lst = B.T(14.5, 750), mst = B.T(14, 600, P.muted), vst = B.T(14.5, 800, null, { tnum: true, align: 'right' });
+    rows.forEach(function (e, r) {
+      const yy = y + r * pitch, vw = B.w(e.value, vst);
+      B.text(e.value, x + w, yy, vst);
+      const lw = B.text(e.left, x, yy, Object.assign({}, lst, { max: w * 0.45 }));
+      B.text('· ' + e.mid, x + lw + 6, yy + 0.5, Object.assign({}, mst, { max: w - lw - vw - 16 }));
+    });
+    return rows.length ? (rows.length - 1) * pitch + artLh_(lst) : 0;
+  };
   if (!entries.length) {
     const st = B.T(15.5, 600, P.muted, { align: 'center' });
     B.y += 16;
@@ -3280,15 +3297,27 @@ function artLeaderboard_(d, file) {
     const side = rest.length <= 7;
     if (side) {
       B.y += 2;
-      const podW = 252, gap = 18, rx = B.x + podW + gap, rw = B.cw - podW - gap;
+      const podW = 280, gap = 18, rx = B.x + podW + gap, rw = B.cw - podW - gap;
       const podY = B.y + 8;
       const podH = B.podium(B.x, podY, podW, top, 'side');
-      const rowsH = rest.length ? rest.length * 28 + (rest.length - 1) * 8 : 0;
-      const gridH = Math.max(podH + 8, rowsH);
-      if (rest.length) {
-        const ry = B.y + (gridH - rowsH) / 2;
-        B.rr(rx, ry, 1, rowsH, 0, P.line);
-        rest.forEach(function (e, i) { B.row(rx + 16, ry + i * 36, rw - 16, Object.assign({ rank: i + 4 }, e), { noExtra: true }); });
+      const pitch = rest.length >= 5 ? 32 : 36;
+      const rowsH = rest.length ? rest.length * 28 + (rest.length - 1) * (pitch - 28) : 0;
+      // the section beside the podium, under the rest, when it fits there
+      const secTitleH = artLh_(B.T(15, 800)) + 8, secPitch = 22;
+      const secH = secRows.length ? (rest.length ? 16 : 0) + secTitleH + (secRows.length - 1) * secPitch + 19 : 0;
+      const secSide = secRows.length > 0 && rowsH + secH <= podH + 8;
+      const colH = rowsH + (secSide ? secH : 0);
+      const gridH = Math.max(podH + 8, colH);
+      const ry = B.y + (gridH - colH) / 2;
+      if (colH) B.rr(rx, ry, 1, colH, 0, P.line);
+      rest.forEach(function (e, i) { B.row(rx + 16, ry + i * pitch, rw - 16, Object.assign({ rank: i + 4 }, e), { noExtra: true }); });
+      if (secSide) {
+        const keep = B.y;
+        B.y = ry + rowsH + (rest.length ? 16 : 0) - 16;
+        B.sec(d.section.title, d.section.icon, 16, rx + 16, rw - 16);
+        secList(rx + 16, B.y, rw - 16, secRows, secPitch);
+        B.y = keep;
+        secDone = true;
       }
       B.y += gridH;
     } else {
@@ -3307,27 +3336,21 @@ function artLeaderboard_(d, file) {
       B.y += per * 29 - 5;
     }
   }
-  if (d.section && d.section.rows && d.section.rows.length) {
+  if (secRows.length && !secDone) {
     B.sec(d.section.title, d.section.icon, 16);
-    const rows = d.section.rows, cols = rows.length > 3 ? 2 : 1, per = Math.ceil(rows.length / cols), gapX = 18, cw = (B.cw - gapX * (cols - 1)) / cols;
-    const lst = B.T(15, 750), mst = B.T(14.5, 600, P.muted), vst = B.T(15, 800, null, { tnum: true, align: 'right' });
-    for (let c = 0; c < cols; c++) {
-      for (let r = 0; r < per; r++) {
-        const e = rows[c * per + r];
-        if (!e) continue;
-        const x = B.x + c * (cw + gapX), y = B.y + r * 25;
-        const vw = B.w(e.value, vst);
-        B.text(e.value, x + cw, y, vst);
-        const lw = B.text(e.left, x, y, Object.assign({}, lst, { max: cw * 0.5 }));
-        B.text('· ' + e.mid, x + lw + 6, y + 0.5, Object.assign({}, mst, { max: cw - lw - vw - 16 }));
-      }
-    }
-    B.y += per * 25 - 5;
+    const cols = secRows.length > 3 ? 2 : 1, per = Math.ceil(secRows.length / cols), gapX = 22, cw = (B.cw - gapX * (cols - 1)) / cols;
+    for (let c = 0; c < cols; c++) secList(B.x + c * (cw + gapX), B.y, cw, secRows.slice(c * per, (c + 1) * per), 24);
+    B.y += (per - 1) * 24 + 19;
   }
   if (d.chips && d.chips.length) {
-    if (d.chipsTitle) B.sec(d.chipsTitle, d.chipsIcon, 14);
-    else B.y += 14;
-    B.y += B.chips(B.x, B.y, B.cw, d.chips);
+    B.y += 14;
+    let cx = B.x;
+    if (d.chipsTitle) {   // the title on the chips' line: icon, text, then the chips
+      const tst = B.T(15, 800, P.muted), ch = artLh_(B.T(15, 700)) + 12, ty = B.y + (ch - artLh_(tst)) / 2;
+      if (d.chipsIcon) { B.icon(d.chipsIcon, cx, B.y + (ch - 19) / 2, 19); cx += 26; }
+      cx += B.text(d.chipsTitle, cx, ty, Object.assign({}, tst, { max: B.cw * 0.45 })) + 10;
+    }
+    B.y += B.chips(cx, B.y, B.x + B.cw - cx, d.chips);
   }
   B.footer(d.footer);
   return B.png(file || 'board.png');

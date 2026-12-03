@@ -252,7 +252,7 @@ G.dcEventUpdate_(br, false);
 lastMsg = discordReqs().slice(-1)[0];
 const fd = lastDrawn('leaderboard');
 check(drawn.filter((x) => x.k === 'bracket').length === pics + 2 && !comps(lastMsg).some((c) => c.type === 10) &&
-  fd.chips.map((c) => c.text).join() === 'Bíró A · 1/1,Bíró B · 1/1' && fd.chipsTitle.indexOf('Bírók') === 0,
+  fd.chips.map((c) => c.text).join() === 'Bíró A · 1/1,Bíró B · 1/1' && fd.chipsTitle === 'Bírói egyezés',
   'eldőlt (végeredmény): új ágrajz, nincs élő sor, a bírók egyetértése a végeredmény képén (F47)');
 
 console.log('Közös pályaterv korábbi változatai (F52) – ?action=layoutversions:');
