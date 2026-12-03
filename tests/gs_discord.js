@@ -52,6 +52,7 @@ const UrlFetchApp = {
       if (m === 'patch' && discordMode === '400') return { getResponseCode: () => 400, getContentText: () => '{"message":"Invalid Form Body"}' };
       if (discordMode === '429') return { getResponseCode: () => 429, getContentText: () => '{"retry_after":0.2}' };
       if (discordMode === '429once') { discordMode = 'ok'; return { getResponseCode: () => 429, getAllHeaders: () => ({ 'Retry-After': '1' }), getContentText: () => '{"message":"You are being rate limited.","retry_after":0.4,"global":false}' }; }
+      if (discordMode === 'cf') { discordMode = 'ok'; return { getResponseCode: () => 429, getAllHeaders: () => ({ 'Retry-After': '3600', 'Content-Type': 'text/html' }), getContentText: () => '<html><body><h1>Error 1015</h1><p>You are being rate limited</p></body></html>' }; }
       if (discordMode === 'bucket') { discordMode = 'ok'; return { getResponseCode: () => 200, getAllHeaders: () => ({ 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset-After': '1.5' }), getContentText: () => JSON.stringify({ id: String(msgCounter++) }) }; }
       if (m === 'delete') return { getResponseCode: () => 204, getContentText: () => '' };
       const id = m === 'patch' ? url.split('/messages/')[1].split('?')[0] : String(msgCounter++);
@@ -223,11 +224,17 @@ discordMode = '429';
 ev.discord = true;
 let q0 = discordReqs().length;
 r = G.dcAfterEvent_(evMsg(ev));
-check(r === 'hiba' && data['Debug'].some((row) => String(row['Üzenet']).indexOf('429') >= 0) && discordReqs().length - q0 === 5 && slept >= 1300,
-  'Discord-korlát (429) tartósan: 4-szer újra (retry_after szerint, 0,2 s-onként várva), aztán hiba a Debug lapon, a következő mentésnél újra próbálja');
+check(r === 'hiba' && data['Debug'].some((row) => String(row['Üzenet']).indexOf('429') >= 0) && discordReqs().length - q0 === 6 && slept >= 1700,
+  'Discord-korlát (429) tartósan: 5-ször újra (retry_after szerint, 0,2 s-onként várva), aztán hiba a Debug lapon, a következő mentésnél újra próbálja');
 discordMode = '429once'; slept = 0; q0 = discordReqs().length;
 const r429 = G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
 check(r429.code === 200 && discordReqs().length - q0 === 2 && slept >= 400 && slept < 1000, 'egyszeri 429: retry_after (0,4 s) után újra, és elmegy');
+discordMode = 'cf'; slept = 0; q0 = discordReqs().length;
+const rcf = G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
+check(rcf.code === 200 && rcf.tries === 2 && discordReqs().length - q0 === 2 && slept >= 1500 && slept < 2500,
+  'Cloudflare-429 (HTML, Retry-After: 3600): nem vár egy órát, 1,5 s múlva újra (másik Google-címről) – és elmegy');
+discordMode = '429'; const rbad = G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] }); discordMode = 'ok';
+check(rbad.code === 429 && rbad.tries === 6, '…tartós 429: 6 próba után feladja (a hívó a Debug lapra írja)');
 discordMode = 'bucket'; slept = 0;
 G.dcSend_('https://discord.com/api/webhooks/1/x', 'post', null, { components: [] });
 const s0 = slept;

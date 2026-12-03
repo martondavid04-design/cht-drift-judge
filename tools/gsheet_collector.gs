@@ -609,25 +609,32 @@ function dcSend_(hook, method, msgId, msg) {
   }
   // Discord's limits (a webhook: about 5 requests in 2 s and 30 in a minute): the answer's X-RateLimit headers say
   // when the bucket is empty – the next request waits for it; HTTP 429: waits retry_after and tries again (at most
-  // 4 times, at most 20 s in all; longer – e.g. Cloudflare's block of a shared Google address – is given up).
-  let res = null, data = null, waited = 0;
+  // 5 times, at most 25 s in all). A 429 without Discord's JSON is Cloudflare in front of Discord turning away the
+  // shared Google address the request went out from: the next try often goes out from another one, so it waits only
+  // a few seconds whatever its Retry-After says.
+  let res = null, data = null, text = '', waited = 0, tries = 0;
   for (let i = 0; ; i++) {
     const wait = DC_RL_UNTIL - Date.now();
     if (wait > 0) { Utilities.sleep(wait); waited += wait; }
     res = UrlFetchApp.fetch(url, opt);
+    tries++;
+    text = String(res.getContentText() || '');
     data = null;
-    try { data = JSON.parse(res.getContentText() || 'null'); } catch (err) { data = null; }
+    try { data = JSON.parse(text || 'null'); } catch (err) { data = null; }
     const remaining = dcHeader_(res, 'x-ratelimit-remaining'), reset = parseFloat(dcHeader_(res, 'x-ratelimit-reset-after'));
     if (remaining === '0' && reset > 0) DC_RL_UNTIL = Date.now() + Math.ceil(reset * 1000) + 100;
-    if (res.getResponseCode() !== 429 || i >= 4) break;
-    let after = parseFloat(data && data.retry_after);
-    if (!(after >= 0)) after = parseFloat(dcHeader_(res, 'retry-after'));
+    if (res.getResponseCode() !== 429 || i >= 5) break;
+    const discord = !!(data && data.retry_after !== undefined);
+    let after = parseFloat(discord ? data.retry_after : dcHeader_(res, 'retry-after'));
     if (!(after >= 0)) after = 2;
+    if (!discord) after = Math.min(after, 1.5 + i);
     const ms = Math.ceil(after * 1000) + 150;
-    if (waited + ms > 20000) break;
+    if (waited + ms > 25000) break;
     DC_RL_UNTIL = Math.max(DC_RL_UNTIL, Date.now() + ms);
   }
-  return { code: res.getResponseCode(), data: data };
+  const out = { code: res.getResponseCode(), data: data, tries: tries };
+  if (out.code >= 300 && !data) out.raw = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) + (dcHeader_(res, 'retry-after') ? ' (Retry-After ' + dcHeader_(res, 'retry-after') + ')' : '');
+  return out;
 }
 let DC_RL_UNTIL = 0;   // ms: the webhook's bucket is empty until then (within one run)
 function dcHeader_(res, name) {
@@ -645,11 +652,11 @@ function dcPublish_(hook, msgId, msg, where) {
     r = dcSend_(hook, 'patch', msgId, msg);
     if (r.code === 200) return msgId;
     if (r.code === 400) dcSend_(hook, 'delete', msgId);
-    else if (r.code !== 404) { dcLog_(where, 'szerkesztés: HTTP ' + r.code, r.data); return null; }
+    else if (r.code !== 404) { dcLog_(where, 'szerkesztés: HTTP ' + r.code + ' (' + r.tries + ' próba)', r.data || r.raw); return null; }
   }
   r = dcSend_(hook, 'post', null, msg);
   if (r.code === 200 && r.data && r.data.id) return String(r.data.id);
-  dcLog_(where, 'küldés: HTTP ' + r.code, r.data);
+  dcLog_(where, 'küldés: HTTP ' + r.code + ' (' + r.tries + ' próba)', r.data || r.raw);
   return null;
 }
 const DC_MONTHS = ['január', 'február', 'március', 'április', 'május', 'június', 'július', 'augusztus', 'szeptember', 'október', 'november', 'december'];
@@ -1200,7 +1207,7 @@ function dcDemoSend_(D, notes) {
     if (!hook) return null;
     if (notes) { dcSend_(hook, 'post', null, { components: [dcCard_(0x5865F2, DC_DEMO_NOTES[key][0], DC_DEMO_NOTES[key][1], '')], silent: true }); Utilities.sleep(700); }
     const r = dcSend_(hook, 'post', null, msg);
-    out.push(key + ': ' + r.code + (r.code === 200 ? '' : ' ' + JSON.stringify(r.data).slice(0, 160)));
+    out.push(key + ': ' + r.code + (r.tries > 1 ? ' (' + r.tries + '. próba)' : '') + (r.code === 200 ? '' : ' ' + (r.data ? JSON.stringify(r.data).slice(0, 160) : r.raw)));
     Utilities.sleep(900);
     return r.data && r.data.id;
   };
@@ -1212,7 +1219,7 @@ function dcDemoSend_(D, notes) {
   const qid = send(hEv, 'quali', dcEventMessage_(D.quali, dcEventBoard_(D.quali), true));
   if (qid && hEv) {   // the live line moves on: the picture stays
     const k = dcSend_(hEv, 'patch', qid, dcEventMessage_(D.quali2, dcEventBoard_(D.quali2), false));
-    out.push('kvali élő sor: ' + k.code + (k.code === 200 ? '' : ' ' + JSON.stringify(k.data).slice(0, 160)));
+    out.push('kvali élő sor: ' + k.code + (k.tries > 1 ? ' (' + k.tries + '. próba)' : '') + (k.code === 200 ? '' : ' ' + (k.data ? JSON.stringify(k.data).slice(0, 160) : k.raw)));
     Utilities.sleep(700);
   }
   send(hEv, 'bracket', dcEventMessage_(D.bracket, dcEventBoard_(D.bracket), true));
